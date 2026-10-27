@@ -1,0 +1,19 @@
+// SPDX-License-Identifier: MIT
+// <cmath> for C++ built with GCC: the freestanding libstdc++ has none, so
+// newlib's <math.h> with the std:: names modules use, float overloads included.
+#pragma once
+#include <math.h>
+#undef fabs
+namespace std {
+#define CMATH_F(n) using ::n; inline float n(float x) { return ::n##f(x); }
+CMATH_F(sin) CMATH_F(cos) CMATH_F(tan) CMATH_F(exp) CMATH_F(log) CMATH_F(log2) CMATH_F(log10)
+CMATH_F(sqrt) CMATH_F(floor) CMATH_F(ceil) CMATH_F(fabs) CMATH_F(tanh) CMATH_F(atan)
+CMATH_F(round) CMATH_F(trunc) CMATH_F(exp2) CMATH_F(asin) CMATH_F(acos) CMATH_F(sinh) CMATH_F(cosh)
+#undef CMATH_F
+using ::pow; inline float pow(float x, float y) { return ::powf(x, y); }
+using ::atan2; inline float atan2(float y, float x) { return ::atan2f(y, x); }
+using ::fmod; inline float fmod(float x, float y) { return ::fmodf(x, y); }
+inline float abs(float x) { return ::fabsf(x); }
+inline double abs(double x) { return ::fabs(x); }
+using ::modf; using ::frexp; using ::ldexp;
+}
