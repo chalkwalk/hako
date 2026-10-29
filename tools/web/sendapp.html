@@ -1,0 +1,311 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ELZ_1 app sender</title>
+<!-- Send an app (APP.BIN / NAME.APP) to the launcher's menu over Web MIDI SysEx; it runs
+     from RAM without being copied to the unit's disk. The protocol is in sdk/appsysex.h;
+     `hako run` and `hako install` do the same from the command line. Web MIDI with SysEx needs a
+     Chromium-based browser and a secure page: open it from localhost
+     (python3 -m http.server -d tools 8000, then http://localhost:8000/sendapp.html). -->
+<style>
+:root { --bg: #fafaf8; --fg: #1c1c1a; --dim: #6b6b66; --line: #d8d8d2; --accent: #0a6e6e; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) {
+  :root { --bg: #161615; --fg: #e8e8e3; --dim: #9a9a93; --line: #34342f; --accent: #4fc1c1; --bad: #f2867e; }
+}
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px 16px; }
+main { max-width: 560px; margin: 0 auto; }
+h1 { font-size: 20px; margin: 0 0 4px; }
+p { color: var(--dim); margin: 0 0 20px; }
+label { display: block; font-size: 13px; color: var(--dim); margin: 16px 0 4px; }
+select, input[type=file], button { font: inherit; width: 100%; box-sizing: border-box; }
+input[type=checkbox] { width: auto; margin-right: 6px; }
+input[type=text] { font: inherit; width: 100%; box-sizing: border-box; }
+select, input[type=file], input[type=text] { padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+button { margin-top: 20px; padding: 10px; border: 0; border-radius: 6px; background: var(--accent); color: var(--bg); font-weight: 600; cursor: pointer; }
+button:disabled { opacity: .4; cursor: default; }
+progress { width: 100%; height: 8px; margin-top: 16px; }
+#log { margin-top: 12px; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; }
+.bad { color: var(--bad); }
+h2 { font-size: 16px; margin: 28px 0 8px; }
+.item { display: flex; gap: 12px; align-items: center; justify-content: space-between; padding: 8px 0; border-top: 1px solid var(--line); }
+.item span { color: var(--dim); font-size: 13px; }
+.item .buttons { display: flex; gap: 6px; flex: none; }
+.item button { margin: 0; width: auto; padding: 6px 12px; }
+</style>
+</head>
+<body>
+<main>
+<h1>ELZ_1 app sender</h1>
+<p>Pick the unit's MIDI port and an app, send. The unit should show the launcher's menu; an app using reload.h is asked to go there first. The app runs from RAM; the disk is not touched.</p>
+<label for="port">MIDI port (the unit)</label>
+<select id="port"><option>—</option></select>
+<label for="file">App (APP.BIN or NAME.APP), or a file for an app's folder</label>
+<input id="file" type="file">
+<label><input id="install" type="checkbox"> Install on the unit's disk instead of running it</label>
+<label for="as">Install as (NAME.APP, or FOLDER/FILE.EXT in an app's folder)</label>
+<input id="as" type="text" placeholder="SYNTH.APP" autocapitalize="characters">
+<button id="send" disabled>Send and run</button>
+<section id="catalogue" hidden><h2>Catalogue</h2></section>
+<progress id="bar" value="0" max="1"></progress>
+<div id="log"></div>
+</main>
+<script>
+const HEAD = [0xF0, 0x7D, 0x45, 0x4C, 0x5A], PING = 1, BEGIN = 2, DATA = 3, RUN = 4, MENU = 5, FILE = 6, WRITE = 7;
+// as the launcher's asx_path_ok (sdk/appsysex.h, launcher 7) and `hako install`
+const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})?\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
+const pathOk = p => p.length <= 32 && PATH_OK.test(p);   // 32: the FILE message's field
+
+function crc32(data) {
+  let c, crc = 0xFFFFFFFF;
+  for (const b of data) {
+    c = (crc ^ b) & 0xFF;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+const le32 = v => [v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255];
+
+// Where a file installs by default: NAME.APP as it is (the launcher puts it in NAME/).
+function defaultPath(name) {
+  name = name.toUpperCase();
+  return name.endsWith('.APP') ? name : '';
+}
+const ACK = 0x40, HELLO = 0x41, NAK = 0x7F, CHUNK = 512;
+const $ = id => document.getElementById(id);
+let access = null, waiting = null;
+
+function log(s, bad) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  if (bad) d.className = 'bad';
+  $('log').appendChild(d);
+}
+
+function encode7(data) {
+  const out = [];
+  for (let i = 0; i < data.length; i += 7) {
+    const g = data.subarray(i, i + 7);
+    let top = 0;
+    g.forEach((b, k) => { top |= (b >> 7) << k; });
+    out.push(top);
+    g.forEach(b => out.push(b & 0x7F));
+  }
+  return out;
+}
+
+const message = (cmd, payload = []) => [...HEAD, cmd, ...payload, 0xF7];
+
+function ports() {
+  const sel = $('port'), outs = [...access.outputs.values()];
+  sel.innerHTML = '';
+  outs.forEach(o => {
+    const opt = document.createElement('option');
+    opt.value = o.id;
+    opt.textContent = o.name;
+    if (/ELZ/.test(o.name)) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  if (!outs.length) sel.innerHTML = '<option>no MIDI outputs</option>';
+  ready();
+}
+
+function ready() {
+  const install = $('install').checked;
+  $('send').textContent = install ? 'Send and install' : 'Send and run';
+  $('as').disabled = !install;
+  $('send').disabled = !(access && access.outputs.size && $('file').files.length &&
+    (!install || pathOk($('as').value.trim().toUpperCase())));
+}
+
+function onMidi(e) {
+  const d = e.data;
+  if (d.length < 7 || d[0] !== 0xF0 || HEAD.some((b, i) => d[i] !== b) || !waiting) return;
+  const w = waiting;
+  waiting = null;
+  w(Array.from(d.subarray(5, d.length - 1)));
+}
+
+function reply(timeout) {
+  return new Promise(res => {
+    const t = setTimeout(() => { waiting = null; res(null); }, timeout);
+    waiting = r => { clearTimeout(t); res(r); };
+  });
+}
+
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+
+// The output with this name and the input beside it (same name), listening; or null.
+function open(name) {
+  const out = [...access.outputs.values()].find(o => o.name === name && o.state === 'connected');
+  const inp = [...access.inputs.values()].find(i => i.name === name && i.state === 'connected');
+  if (!out || !inp) return null;
+  inp.onmidimessage = onMidi;
+  return out;
+}
+
+async function ping(out, tries = 3) {
+  for (let i = 0; i < tries; i++) {
+    const p = reply(1000);
+    out.send(message(PING));
+    const r = await p;
+    if (r && r[0] === HELLO) return String.fromCharCode(...r.slice(1));
+  }
+  return null;
+}
+
+// The launcher's menu: a running app is asked to go there, and we wait for it on USB.
+async function launcher(name) {
+  let out = open(name);
+  if (!out) throw new Error('the port has no input beside it to hear the unit on');
+  const who = await ping(out);
+  if (!who) throw new Error('no answer: the launcher\'s menu, or an app using reload.h, must be running');
+  log('unit: ' + who);
+  if (who.startsWith('launcher')) return out;
+  const p = reply(2000);
+  out.send(message(MENU));
+  const r = await p;
+  if (!r || r[0] !== ACK) throw new Error('the app did not agree to go to the menu');
+  log('to the launcher\'s menu ...');
+  await sleep(1500);
+  for (const end = performance.now() + 20000; performance.now() < end; await sleep(500)) {
+    out = open(name);
+    if (out && ((await ping(out, 1)) || '').startsWith('launcher')) return out;
+  }
+  throw new Error('the launcher did not come back on USB');
+}
+
+// Send app (bytes) to run, or with install to write it to the unit's disk as path.
+async function transfer(app, install, path) {
+  $('log').textContent = '';
+  if (!access || !access.outputs.size) return log('no MIDI port', true);
+  const name = access.outputs.get($('port').value).name;
+  let block, msgs;
+  if (install) {
+    const info = new Uint8Array(40);
+    info.set(new TextEncoder().encode(path));
+    info.set(le32(app.length), 32);
+    info.set(le32(crc32(app)), 36);
+    block = app;
+    msgs = [[message(FILE, encode7(info)), 0]];
+  } else {
+    if (app.length < 32 || String.fromCharCode(...app.subarray(0, 4)) !== 'eapp')
+      return log('not an APP.BIN (hako pack)', true);
+    block = app.subarray(32);
+    msgs = [[message(BEGIN, encode7(app.subarray(0, 32))), 0]];
+  }
+  for (let seq = 0, off = 0; off < block.length; seq++, off += CHUNK)
+    msgs.push([message(DATA, [seq & 0x7F, seq >> 7 & 0x7F, ...encode7(block.subarray(off, off + CHUNK))]), seq]);
+  msgs.push([message(install ? WRITE : RUN), 0]);
+  busy(true);
+  $('bar').max = msgs.length;
+  $('bar').value = 0;
+  const t0 = performance.now();
+  try {
+    const out = await launcher(name);
+    for (let n = 0; n < msgs.length; n++) {
+      const [m, seq] = msgs[n];
+      let ok = false;
+      for (let attempt = 0; attempt < 3 && !ok; attempt++) {
+        const p = reply(m[5] === WRITE ? 10000 : 2000);   // writing the flash takes a while
+        out.send(m);
+        const r = await p;
+        if (!r) continue;
+        if (r[0] === NAK) throw new Error('refused: ' + String.fromCharCode(...r.slice(2)) + ' (code ' + r[1] + ')');
+        if (r[0] === ACK && (r[1] | r[2] << 7) === seq) ok = true;
+      }
+      if (!ok) throw new Error('no answer from the launcher');
+      $('bar').value = n + 1;
+    }
+    log(`sent ${block.length} bytes in ${((performance.now() - t0) / 1000).toFixed(1)} s; ` +
+        (install ? 'installed as ' + path : 'the app is starting'));
+  } catch (e) {
+    log(e.message, true);
+  }
+  busy(false);
+}
+
+function busy(on) {
+  document.querySelectorAll('button').forEach(b => { b.disabled = on; });
+  if (!on) ready();
+}
+
+async function send() {
+  const app = new Uint8Array(await $('file').files[0].arrayBuffer());
+  await transfer(app, $('install').checked, $('as').value.trim().toUpperCase());
+}
+
+// A catalogue, when this page is served beside one: catalogue.json, {"items": [{"name", "file" (its URL),
+// "sha256", "install" (the path, as `hako install --as`), ...}]}; each item gets Run and Install.
+async function sha256hex(data) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return [...h].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+async function fromCatalogue(item, install) {
+  $('log').textContent = '';
+  let data;
+  try {
+    const r = await fetch(item.file);
+    if (!r.ok) throw new Error(item.file + ': ' + r.status);
+    data = new Uint8Array(await r.arrayBuffer());
+    if (crypto.subtle && (await sha256hex(data)) !== item.sha256) throw new Error(item.file + ': sha256 differs from the catalogue');
+  } catch (e) {
+    return log(e.message, true);
+  }
+  await transfer(data, install, item.install);
+}
+
+async function catalogue() {
+  let cat;
+  try {
+    const r = await fetch('catalogue.json');
+    if (!r.ok) return;
+    cat = await r.json();
+  } catch (e) {
+    return;                                 // opened on its own: just the file picker
+  }
+  const list = $('catalogue');
+  list.hidden = false;
+  for (const item of cat.items) {
+    const row = document.createElement('div');
+    row.className = 'item';
+    const what = item.type === 'app' ? (item.about || 'app') : `${item.kind} · ${item.licence} · ${item.author}`;
+    row.innerHTML = '<div><b></b><span></span></div><div class="buttons"></div>';
+    row.querySelector('b').textContent = item.name;
+    row.querySelector('span').textContent = ` ${what} · ${(item.size / 1024).toFixed(0)} KB`;
+    const buttons = row.querySelector('.buttons');
+    const add = (label, install) => {
+      const b = document.createElement('button');
+      b.textContent = label;
+      b.onclick = () => fromCatalogue(item, install);
+      buttons.appendChild(b);
+    };
+    if (item.type === 'app') add('Run', false);
+    add('Install', true);
+    list.appendChild(row);
+  }
+}
+
+$('file').onchange = () => {
+  const f = $('file').files[0];
+  if (f) $('as').value = defaultPath(f.name);
+  ready();
+};
+$('install').onchange = ready;
+$('as').oninput = ready;
+$('send').onclick = send;
+catalogue();
+if (!navigator.requestMIDIAccess) log('this browser has no Web MIDI (use Chrome, Edge or another Chromium)', true);
+else navigator.requestMIDIAccess({ sysex: true }).then(a => {
+  access = a;
+  a.onstatechange = ports;
+  ports();
+}, e => log('MIDI access refused: ' + e.message + ' (SysEx needs permission and a secure page such as localhost)', true));
+</script>
+</body>
+</html>
