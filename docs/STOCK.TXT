@@ -1,0 +1,18 @@
+STOCK/: the Sonicware firmware, your own copy
+=============================================
+
+Hako replaces the program in your ELZ_1 with its own loader. To go back to the
+instrument as Sonicware made it:
+
+1. Download the latest ELZ_1 firmware from Sonicware's website (the
+   ELZ_1's support or download page). It is a file named ELZ_1.BIN.
+2. Hold OSCILLATOR while switching the unit on: the boot menu.
+3. Choose USB MSC, and copy that ELZ_1.BIN to the root of the unit's disk
+   (replacing Hako's ELZ_1.BIN there). Eject the disk.
+4. Choose SYSTEM UPDATE. The unit flashes it and starts as it came.
+
+Keep a copy of the file here, in STOCK/, so it is always at hand. A later
+version of the launcher may start it from here without flashing (planned).
+
+Hako is not by, affiliated with or supported by Sonicware. Nothing of
+Sonicware's is in Hako; this folder is for your own download.
