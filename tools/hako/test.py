@@ -20,6 +20,8 @@ def run(path):
     u = testing.connect()
     before = u.failed
     print(os.path.basename(path), flush=True)
+    here = os.path.dirname(os.path.abspath(path))
+    sys.path.insert(0, here)                # as `python3 SCRIPT`: a helper beside it imports
     try:
         runpy.run_path(path, run_name="__main__")
     except SystemExit as e:
@@ -30,6 +32,8 @@ def run(path):
         traceback.print_exc(limit=3)
         print("  FAIL raised")
         return False
+    finally:
+        sys.path.remove(here)
     return u.failed == before
 
 
