@@ -5,7 +5,7 @@
 
 Hako 0.2.0 built from the ELZ_1 platform work: loader, launcher, SDK, six examples, `hako`, host
 and unit tests, the documentation site. All builds with GCC 15.2 (the dp2 patch); `make test`
-says ALL PASS; `hako test tests/unit/*.py` passed on the developer's unit (each example RAM-run).
+says ALL PASS; `hako test tests/unit/*.py` passed on the developer's unit, under launcher 7 and loader 0.2.0 too (each example RAM-run; HELLO from the disk).
 On the developer's unit (2026-11-28) the disk was cleared and filled as the install page says,
 with STOCK and the owner's v7 file in `STOCK/`; the owner then flashed the GCC loader 0.2.0 with
 SYSTEM UPDATE. STOCK passed under both loaders: the stock firmware starts from the launcher and
