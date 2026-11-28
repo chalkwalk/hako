@@ -1,0 +1,35 @@
+/* SPDX-License-Identifier: MIT */
+/* Hako: the amber of the splash's "o" (243, 195, 74), darkened for light mode so body links
+   clear contrast against white. */
+
+:root {
+  --ifm-color-primary: #8a6100;
+  --ifm-color-primary-dark: #7c5700;
+  --ifm-color-primary-darker: #755200;
+  --ifm-color-primary-darkest: #604400;
+  --ifm-color-primary-light: #986b00;
+  --ifm-color-primary-lighter: #9f7000;
+  --ifm-color-primary-lightest: #b37e00;
+  --ifm-code-font-size: 95%;
+  --docusaurus-highlighted-code-line-bg: rgba(0, 0, 0, 0.1);
+}
+
+[data-theme='dark'] {
+  --ifm-color-primary: #f3c34a;
+  --ifm-color-primary-dark: #f1ba2c;
+  --ifm-color-primary-darker: #f0b51d;
+  --ifm-color-primary-darkest: #d79d0f;
+  --ifm-color-primary-light: #f5cc68;
+  --ifm-color-primary-lighter: #f6d177;
+  --ifm-color-primary-lightest: #f8dea2;
+  --ifm-background-color: #111111;
+  --docusaurus-highlighted-code-line-bg: rgba(243, 195, 74, 0.1);
+}
+
+.unofficial {
+  border-left: 4px solid var(--ifm-color-primary);
+  padding: 0.75rem 1rem;
+  margin: 1.5rem 0;
+  background: var(--ifm-color-emphasis-100);
+  border-radius: 0 6px 6px 0;
+}

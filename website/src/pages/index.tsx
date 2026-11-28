@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: MIT
+import type { ReactNode } from 'react';
+import Link from '@docusaurus/Link';
+import Layout from '@theme/Layout';
+import styles from './index.module.css';
+
+const features = [
+  {
+    title: 'Try apps, risk nothing',
+    body: 'Flash the loader once with the unit’s own SYSTEM UPDATE. Apps are files on its disk or a USB stick; the stock firmware is always one SYSTEM UPDATE away.',
+  },
+  {
+    title: 'From your computer in a second',
+    body: 'Run a build straight into the unit’s memory over USB MIDI, nothing written. Three clicks of the power button and you are back at the menu.',
+  },
+  {
+    title: 'Plain C, the whole machine',
+    body: 'A 372 MHz floating-point DSP, 64 MB of RAM, a screen, 37 keys and buttons, five encoders, stereo audio, USB. Headers you can read in an evening; no operating system in the way.',
+  },
+];
+
+export default function Home(): ReactNode {
+  return (
+    <Layout description="Hako: a firmware platform for the Sonicware ELZ_1. Unofficial.">
+      <header className={styles.hero}>
+        <img className={styles.word} src="/img/hako.png" alt="Hako" />
+        <p className={styles.tagline}>a firmware platform for the Sonicware ELZ_1</p>
+        <p className={styles.small}>Unofficial: not by, affiliated with or supported by Sonicware.</p>
+        <div className={styles.buttons}>
+          <Link className="button button--primary button--lg" to="/docs/install">Install</Link>
+          <Link className="button button--secondary button--lg" to="/docs/tutorial">Write an app</Link>
+        </div>
+      </header>
+      <main className={styles.features}>
+        {features.map((f) => (
+          <div key={f.title}>
+            <h3>{f.title}</h3>
+            <p>{f.body}</p>
+          </div>
+        ))}
+      </main>
+    </Layout>
+  );
+}
