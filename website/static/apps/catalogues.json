@@ -1,0 +1,4 @@
+{
+  "about": "The catalogues the Apps page lists, in order. Each is a JSON file (see catalogue.mjs); add an app's by a pull request.",
+  "catalogues": ["https://shuttle.chalkwalkmusic.com/catalogue.json"]
+}

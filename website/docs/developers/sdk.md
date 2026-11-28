@@ -1,4 +1,5 @@
 ---
+slug: /sdk
 sidebar_position: 5
 title: The SDK
 ---

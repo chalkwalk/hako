@@ -112,6 +112,25 @@ static void open_test(void)
     }
 }
 
+/* launcher 8: PING says so; FREE asks the launcher (it has the disk) and asx_free() answers */
+static void free_test(void)
+{
+    static struct asx a;
+    unsigned char m[16];
+    unsigned what, n;
+    asx_init(&a, LOW, HIGH);
+    n = (unsigned)sprintf((char *)m, "\xF0\x7D\x45\x4C\x5A\x01\xF7");
+    if (feed(&a, m, n, 0, 0) != ASX_R_HELLO || memcmp(a.reply + 6, "launcher 8\xF7", 11))
+        fail("PING: not launcher 8");
+    n = (unsigned)sprintf((char *)m, "\xF0\x7D\x45\x4C\x5A\x09\xF7");
+    feed(&a, m, n, 0, &what);
+    if (what != ASX_FREE)
+        fail("FREE: not asked of the launcher");
+    asx_free(&a, 61440);
+    if (a.reply[5] != ASX_R_FREE || memcmp(a.reply + 6, "61440\xF7", 6) || a.reply_len != 12)
+        fail("FREE: the answer is not 42 \"61440\"");
+}
+
 int main(int argc, char **argv)
 {
     static struct asx a;
@@ -128,6 +147,7 @@ int main(int argc, char **argv)
     if (argc == 4)
         return install_test(app, napp, s, nstream, argv[3]);
     open_test();
+    free_test();
     asx_init(&a, LOW, HIGH);
 
     for (start = 0; start < nstream; start = end + 1) {

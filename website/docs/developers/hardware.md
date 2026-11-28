@@ -1,4 +1,5 @@
 ---
+slug: /hardware
 sidebar_position: 7
 title: Hardware notes
 ---

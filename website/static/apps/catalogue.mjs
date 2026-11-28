@@ -1,0 +1,206 @@
+// SPDX-License-Identifier: MIT
+// The Apps page's logic, apart from the page so node can test it (tests/host/catalogue.py): what a
+// catalogue installs and in what order, the checks made before anything is sent, and the launcher's
+// SysEx (sdk/appsysex.h) over a link: { send(bytes), reply(ms) -> Promise<[cmd, ...payload] | null> }.
+//
+// A catalogue (JSON, at a URL):
+//   { "name": "Shuttle", "version": "1.0", "folder": "SHUTTLE", "app": "SHUTTLE.APP",
+//     "files": [{ "path": "SHUTTLE/MODULES/ACID.MOD", "url": "...", "size": N, "sha256": "..." }, ...],
+//     "bytes": TOTAL, "needs_files": false, "about": "one line" }
+// The app is one of the files, at FOLDER/APP; every file is inside FOLDER/.
+
+export const NEEDS = "needs Chrome or Edge, over https, with the unit's launcher menu showing";
+
+const HEAD = [0xF0, 0x7D, 0x45, 0x4C, 0x5A];
+const PING = 1, BEGIN = 2, DATA = 3, RUN = 4, MENU = 5, FILE = 6, WRITE = 7, FREE = 9;
+const ACK = 0x40, HELLO = 0x41, R_FREE = 0x42, NAK = 0x7F, CHUNK = 512;
+
+// as the launcher's asx_path_ok (sdk/appsysex.h) and `hako install`; 32: the FILE message's field
+const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})?\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
+export const pathOk = p => typeof p === 'string' && p.length <= 32 && PATH_OK.test(p);
+
+export function crc32(data) {
+  let c, crc = 0xFFFFFFFF;
+  for (const b of data) {
+    c = (crc ^ b) & 0xFF;
+    for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1;
+    crc = (crc >>> 8) ^ c;
+  }
+  return (crc ^ 0xFFFFFFFF) >>> 0;
+}
+
+export function encode7(data) {
+  const out = [];
+  for (let i = 0; i < data.length; i += 7) {
+    const g = data.subarray(i, i + 7);
+    let top = 0;
+    g.forEach((b, k) => { top |= (b >> 7) << k; });
+    out.push(top);
+    g.forEach(b => out.push(b & 0x7F));
+  }
+  return out;
+}
+
+const le32 = v => [v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255];
+export const message = (cmd, payload = []) => [...HEAD, cmd, ...payload, 0xF7];
+const text = r => String.fromCharCode(...r);
+
+// The install list: the app first (as the launcher's NAME.APP, which it puts in NAME/), then the
+// other files in the catalogue's order. Throws, naming the path, on anything the launcher would
+// refuse, so nothing is sent for a catalogue that can't be installed whole.
+export function plan(cat) {
+  const folder = cat.folder;
+  if (!/^[A-Z0-9_-]{1,8}$/.test(folder || '')) throw new Error(`the folder ${folder}: 1-8 of A-Z 0-9 _ -`);
+  if (cat.app !== folder + '.APP') throw new Error(`the app ${cat.app}: it must be ${folder}.APP`);
+  const app = (cat.files || []).find(f => f.path === folder + '/' + cat.app);
+  if (!app) throw new Error(`the app ${cat.app}: not among the files as ${folder}/${cat.app}`);
+  const rest = cat.files.filter(f => f !== app);
+  for (const f of rest)
+    if (!pathOk(f.path) || !f.path.startsWith(folder + '/'))
+      throw new Error(`${f.path}: not a path the launcher takes in ${folder}/`);
+  return [{ ...app, path: cat.app }, ...rest];
+}
+
+const bytesOf = cat => cat.bytes ?? cat.files.reduce((s, f) => s + f.size, 0);
+
+// null, or why the files won't fit in freeKB
+export function roomProblem(cat, freeKB) {
+  const need = Math.ceil(bytesOf(cat) / 1024);
+  return need > freeKB ? `not enough room on the unit's disk: ${freeKB} KB free, ${need} KB needed` : null;
+}
+
+// { access } or { problem: NEEDS }: Web MIDI with SysEx, on a secure page (localhost counts)
+export async function midiAccess(nav, loc) {
+  const secure = loc.protocol === 'https:' || ['localhost', '127.0.0.1', '[::1]'].includes(loc.hostname);
+  if (!secure || !nav || !nav.requestMIDIAccess) return { problem: NEEDS };
+  try {
+    return { access: await nav.requestMIDIAccess({ sysex: true }) };
+  } catch (e) {
+    return { problem: NEEDS };
+  }
+}
+
+async function sha256hex(data) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
+  return [...h].map(b => b.toString(16).padStart(2, '0')).join('');
+}
+
+// Every file fetched and checked against the catalogue before any is sent.
+async function fetchAll(steps, fetch) {
+  const out = [];
+  for (const s of steps) {
+    const data = await fetch(s.url);
+    if (data.length !== s.size || (await sha256hex(data)) !== s.sha256)
+      throw new Error(`${s.path}: the download differs from the catalogue (size or sha256); nothing installed`);
+    out.push(data);
+  }
+  return out;
+}
+
+// One message, its ACK waited for (three tries); a NAK throws with the launcher's reason.
+async function exchange(link, m, seq, timeout = 2000) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    link.send(m);
+    const r = await link.reply(timeout);
+    if (!r) continue;
+    if (r[0] === NAK) throw new Error('the launcher refused: ' + text(r.slice(2)) + ' (code ' + r[1] + ')');
+    if (r[0] === ACK && (r[1] | r[2] << 7) === seq) return;
+  }
+  throw new Error('no answer from the launcher');
+}
+
+async function hello(link) {
+  for (let i = 0; i < 3; i++) {
+    link.send(message(PING));
+    const r = await link.reply(1000);
+    if (r && r[0] === HELLO) return text(r.slice(1));
+  }
+  throw new Error('no answer: ' + NEEDS);
+}
+
+// The launcher's menu answering (an app using reload.h is asked to go there; the page reopens
+// the port as the launcher comes back on USB, which is why reopen is the caller's).
+export async function launcher(link, reopen, log = () => {}) {
+  let who = await hello(link);
+  if (who.startsWith('launcher')) return { link, who };
+  link.send(message(MENU));
+  const r = await link.reply(2000);
+  if (!r || r[0] !== ACK) throw new Error('the app did not go to the menu: ' + NEEDS);
+  log('to the launcher\'s menu ...');
+  for (let i = 0; i < 40; i++) {
+    await new Promise(res => setTimeout(res, 500));
+    const l = reopen ? reopen() : link;
+    if (l) try { who = await hello(l); if (who.startsWith('launcher')) return { link: l, who }; } catch (e) { /* not yet */ }
+  }
+  throw new Error('the launcher did not come back on USB');
+}
+
+const version = who => parseInt((who.match(/launcher (\d+)/) || [])[1] || '0', 10);
+
+async function freeKB(link) {
+  link.send(message(FREE));
+  const r = await link.reply(3000);
+  if (r && r[0] === NAK) throw new Error('the launcher refused: ' + text(r.slice(2)));
+  if (!r || r[0] !== R_FREE) throw new Error('no answer to the free space question');
+  return parseInt(text(r.slice(1)), 10);
+}
+
+async function sendFile(link, path, data, progress) {
+  const info = new Uint8Array(40);
+  info.set(new TextEncoder().encode(path));
+  info.set(le32(data.length), 32);
+  info.set(le32(crc32(data)), 36);
+  await exchange(link, message(FILE, encode7(info)), 0);
+  for (let seq = 0, off = 0; off < data.length; seq++, off += CHUNK) {
+    await exchange(link, message(DATA, [seq & 0x7F, seq >> 7 & 0x7F, ...encode7(data.subarray(off, off + CHUNK))]), seq);
+    progress(off + CHUNK);
+  }
+  await exchange(link, message(WRITE), 0, 10000);   // writing the flash takes a while
+}
+
+// Install the catalogue's steps (all of them, or those given) on the unit's disk.
+async function installSteps(cat, steps, { link, fetch, log = () => {}, progress = () => {}, reopen }) {
+  const data = await fetchAll(steps, fetch);
+  const l = await launcher(link, reopen, log);
+  if (version(l.who) >= 8) {
+    const problem = roomProblem({ bytes: steps.reduce((s, f) => s + f.size, 0) }, await freeKB(l.link));
+    if (problem) throw new Error(problem);
+  } else
+    log(`${l.who} can't say how much room the disk has; installing anyway (a newer Hako can)`);
+  const total = data.reduce((s, d) => s + d.length, 0);
+  let done = 0;
+  for (let i = 0; i < steps.length; i++) {
+    log(`installing ${steps[i].path} (${Math.ceil(data[i].length / 1024)} KB)`);
+    await sendFile(l.link, steps[i].path, data[i], k => progress(Math.min(done + k, done + data[i].length) / total));
+    done += data[i].length;
+  }
+  return l;
+}
+
+// Install: the app as FOLDER/FOLDER.APP, then every file, each checked.
+export async function install(cat, opts) {
+  const steps = plan(cat);
+  await installSteps(cat, steps, opts);
+  (opts.log || (() => {}))(`installed ${cat.name}: it is in the launcher's menu as ${cat.folder}`);
+}
+
+// Try it: the app from RAM, the disk untouched; unless the app needs its files there
+// (needs_files), which are installed first.
+export async function tryIt(cat, opts) {
+  const log = opts.log || (() => {});
+  const steps = plan(cat);
+  let link = opts.link;
+  if (cat.needs_files && steps.length > 1) {
+    log(`${cat.name} needs its files on the unit's disk: installing them first, the app runs from RAM`);
+    link = (await installSteps(cat, steps.slice(1), opts)).link;
+  }
+  const [app] = await fetchAll(steps.slice(0, 1), opts.fetch);
+  if (app.length < 32 || text(app.subarray(0, 4)) !== 'eapp') throw new Error(`${cat.app}: not an app (hako pack)`);
+  const l = await launcher(link, opts.reopen, log);
+  const block = app.subarray(32);
+  await exchange(l.link, message(BEGIN, encode7(app.subarray(0, 32))), 0);
+  for (let seq = 0, off = 0; off < block.length; seq++, off += CHUNK)
+    await exchange(l.link, message(DATA, [seq & 0x7F, seq >> 7 & 0x7F, ...encode7(block.subarray(off, off + CHUNK))]), seq);
+  await exchange(l.link, message(RUN), 0);
+  log(`${cat.name} is starting, from RAM`);
+}

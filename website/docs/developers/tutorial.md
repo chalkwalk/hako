@@ -1,4 +1,5 @@
 ---
+slug: /tutorial
 sidebar_position: 4
 title: Tutorial
 ---
@@ -6,7 +7,7 @@ title: Tutorial
 <!-- SPDX-License-Identifier: MIT -->
 
 From a checkout to your own app making sound on the unit. You need Linux (x86-64), the unit with
-Hako installed ([Install](./install.md)), and a USB cable.
+Hako installed ([Install](../owners/install.md)), and a USB cable.
 
 ## 1. The compiler
 

@@ -16,6 +16,7 @@
  *   05 MENU   to the launcher's menu: ACK (an app using reload.h ACKs, then restarts into it)
  *   06 FILE   enc(path[32], size, crc: 40 bytes)  a file to install instead: then DATA
  *   07 WRITE  (when all is sent): the CRC is checked, the launcher writes the file, ACK
+ *   09 FREE   how much room the disk has (launcher 8)   42 <ASCII KB free>, or NAK
  *   08 OPEN   <ASCII NAME.APP>: start that app from the disk, as picked in the menu: ACK,
  *             ("(BACK)": back to the app left as it was, sdk/resume.h; the same answers)
  *             then the unit leaves USB as the app starts; or, if it can't be started, a NAK
@@ -36,9 +37,9 @@
 #define ASX_MEM(a)      ((uint8_t *)(uintptr_t)(a))   /* the host test maps addresses to a buffer */
 #endif
 
-enum { ASX_PING = 1, ASX_BEGIN, ASX_DATA, ASX_RUN, ASX_MENU, ASX_FILE, ASX_WRITE, ASX_OPEN };
-enum { ASX_R_ACK = 0x40, ASX_R_HELLO = 0x41, ASX_R_NAK = 0x7F };
-enum { ASX_NONE, ASX_REPLY, ASX_START, ASX_SAVE, ASX_RUN_FILE };    /* what asx_message() wants done */
+enum { ASX_PING = 1, ASX_BEGIN, ASX_DATA, ASX_RUN, ASX_MENU, ASX_FILE, ASX_WRITE, ASX_OPEN, ASX_FREE_CMD };
+enum { ASX_R_ACK = 0x40, ASX_R_HELLO = 0x41, ASX_R_FREE = 0x42, ASX_R_NAK = 0x7F };
+enum { ASX_NONE, ASX_REPLY, ASX_START, ASX_SAVE, ASX_RUN_FILE, ASX_FREE };  /* what asx_message() wants done */
 
 struct asx {
     uint8_t msg[8 + ASX_CHUNK * 8 / 7 + 8]; /* one message, F0 to F7 not included */
@@ -109,6 +110,18 @@ static void asx_nak(struct asx *a, uint8_t code, const char *why)
     asx_reply(a, ASX_R_NAK, &code, 1, why);
 }
 
+/* The answer to FREE: the disk's free space in KB, as decimal ASCII. */
+static void asx_free(struct asx *a, uint32_t kb)
+{
+    char d[12];
+    unsigned n = sizeof d - 1;
+    d[n] = 0;
+    do
+        d[--n] = (char)('0' + kb % 10);
+    while (kb /= 10);
+    asx_reply(a, ASX_R_FREE, 0, 0, d + n);
+}
+
 static void asx_init(struct asx *a, uint32_t low, uint32_t high)
 {
     memset(a, 0, sizeof *a);
@@ -157,8 +170,10 @@ static unsigned asx_message(struct asx *a, const uint8_t *m, unsigned n)
         return ASX_NONE;
     switch (m[0]) {
     case ASX_PING:
-        asx_reply(a, ASX_R_HELLO, 0, 0, "launcher 7");     /* 2: OPEN; 3: OPEN (BACK); 4: a USB stick; 5: apps in folders; 6: long names; 7: any file in an app's folder */
+        asx_reply(a, ASX_R_HELLO, 0, 0, "launcher 8");     /* 2: OPEN; 3: OPEN (BACK); 4: a USB stick; 5: apps in folders; 6: long names; 7: any file in an app's folder; 8: FREE */
         return ASX_REPLY;
+    case ASX_FREE_CMD:                      /* the launcher has the disk: it answers, asx_free() */
+        return ASX_FREE;
     case ASX_MENU:                          /* here already */
         asx_ack(a, 0);
         return ASX_REPLY;

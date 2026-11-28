@@ -1,4 +1,5 @@
 ---
+slug: /tools
 sidebar_position: 6
 title: The hako command
 ---

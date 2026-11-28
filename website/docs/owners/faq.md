@@ -1,4 +1,5 @@
 ---
+slug: /faq
 sidebar_position: 8
 title: FAQ
 ---
@@ -17,7 +18,7 @@ address outside the USB disk's area.
 Yes. Put your own copy of Sonicware's firmware in `STOCK/` on the unit's disk and choose STOCK in
 the launcher's menu: it starts the stock instrument from that file, without flashing, and it
 becomes the default, so the unit starts as the stock synth at power-on. Hold MENU while switching
-on for Hako's menu ([Install](./install.md), step 3). It is tested with Sonicware's v7.0.
+on for Hako's menu ([Keep the stock synth](./keep-stock.md)). It is tested with Sonicware's v7.0.
 
 ## Is this Sonicware's?
 

@@ -51,8 +51,9 @@ Copy all of `work/disk/` to the root of the unit's disk (boot menu, **USB MSC**)
 
 `hako run` is the quick way to try a build: power-on still starts the default app. If an app that
 uses `reload.h` is running, `hako` asks it to go to the menu first and waits for the unit to come
-back on USB. A browser with Web MIDI (Chrome, Edge) can do the same: serve `tools/web/` on
-localhost and open `sendapp.html`.
+back on USB. A browser with Web MIDI (Chrome, Edge) can do the same: the site's Apps page
+(`website/static/apps/`) for apps in catalogues, or `tools/web/sendapp.html` served on localhost
+for a file of your own.
 
 `install` writes `NAME.APP` (into its folder, `NAME/NAME.APP`) or `FOLDER[/SUB]/FILE.EXT` inside
 an app's folder (A-Z 0-9 _ -; folders 8 characters, a file's name up to 15), never `APP.BIN` (the
@@ -61,7 +62,9 @@ works while the computer has the USB disk mounted (eject it).
 
 The protocol is in [`sdk/appsysex.h`](../sdk/appsysex.h): a header message, 512-byte chunks each
 acknowledged, then RUN, which checks the CRC first. A refused transfer says why on the unit and
-to the computer ("CRC mismatch", "bad address, size or entry", ...).
+to the computer ("CRC mismatch", "bad address, size or entry", ...). From launcher 8, FREE asks
+how much room the disk has, in KB, so the Apps page can refuse a set of files that won't fit
+before it writes any.
 
 ## How it works
 

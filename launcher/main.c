@@ -513,6 +513,24 @@ static void run(const char *name)
     ((void (*)(void))entry)();
 }
 
+/* FREE over SysEx: the internal disk's free space in KB, so a page can say a set of files won't
+ * fit before it sends one (launcher 8). Sectors are 512 bytes (FF_MAX_SS). */
+static void free_space(void)
+{
+    static FATFS fs;
+    FATFS *f;
+    DWORD clusters;
+    if (msc.mounted) {                      /* the computer caches the FAT */
+        asx_nak(&asx, 11, "eject the USB disk first");
+        return;
+    }
+    if (f_mount(&fs, "1:", 1) != FR_OK || f_getfree("1:", &clusters, &f) != FR_OK)
+        asx_nak(&asx, 12, "the disk can't be read");
+    else
+        asx_free(&asx, (uint32_t)clusters * f->csize / 2);
+    f_unmount("1:");
+}
+
 /* A file that came over SysEx (asx.path, asx.size bytes at asx.addr) onto the disk. */
 static void install(void)
 {
@@ -672,7 +690,8 @@ static void sysex_poll(void)
                 status("installing", C_WHITE);
                 text(100, LINE(15), asx.path, C_YELLOW, C_BLACK);
                 install();
-            }
+            } else if (r == ASX_FREE)
+                free_space();
             while (!midi_send_sysex(asx.reply, asx.reply_len) && usb.config) {
                 midi_flush();
                 usb_poll();

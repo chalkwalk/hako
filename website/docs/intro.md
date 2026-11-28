@@ -12,12 +12,12 @@ once with the unit's own SYSTEM UPDATE, a launcher that starts apps, and an SDK 
 - **For owners:** install it, then try the apps people write: copy them to the unit's disk or a
   USB stick and pick one from the menu. With your own copy of Sonicware's firmware in `STOCK/`,
   the launcher starts the stock instrument too, without flashing, and can make it the default
-  ([Install](./install.md), step 3). Going back for good is one SYSTEM UPDATE away
-  ([Going back](./going-back.md)).
+  ([Keep the stock synth](./owners/keep-stock.md)). Going back for good is one SYSTEM UPDATE away
+  ([Going back](./owners/going-back.md)).
 - **For developers:** the whole machine in plain C: a 372 MHz floating-point DSP, 64 MB of RAM,
   a 240x320 screen, 37 keys and buttons, five encoders, stereo audio in and out, USB. Build on
   Linux, and run your app straight into the unit's memory over USB MIDI in a second or two
-  ([Tutorial](./tutorial.md)).
+  ([Tutorial](./developers/tutorial.md)).
 
 :::warning Unofficial
 Hako is not by, affiliated with or supported by Sonicware, and contains nothing of Sonicware's

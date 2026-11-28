@@ -54,6 +54,7 @@ const config: Config = {
       logo: { alt: '', src: 'img/logo.png' },
       items: [
         { type: 'docSidebar', sidebarId: 'docsSidebar', position: 'left', label: 'Guide' },
+        { href: 'pathname:///apps/', label: 'Apps', position: 'left' },
         { href: 'https://github.com/chalkwalk/hako', label: 'GitHub', position: 'right' },
       ],
     },
@@ -61,9 +62,17 @@ const config: Config = {
       style: 'dark',
       links: [
         {
-          title: 'Guide',
+          title: 'For owners',
           items: [
             { label: 'Install', to: '/docs/install' },
+            { label: 'Keep the stock synth', to: '/docs/keep-stock' },
+            { label: 'Apps', href: 'pathname:///apps/' },
+            { label: 'Going back', to: '/docs/going-back' },
+          ],
+        },
+        {
+          title: 'For developers',
+          items: [
             { label: 'Tutorial', to: '/docs/tutorial' },
             { label: 'The SDK', to: '/docs/sdk' },
             { label: 'The hako command', to: '/docs/tools' },

@@ -1,0 +1,188 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hako Apps</title>
+<!-- The owners' Apps page: apps from catalogues (catalogues.json beside this, and any
+     ?catalogue=URL), each tried from RAM or installed on the unit's disk over Web MIDI SysEx.
+     The logic is catalogue.mjs (tested under node by tests/host/catalogue.py); the protocol is
+     sdk/appsysex.h. A developer's own file: tools/web/sendapp.html or `hako run`. -->
+<style>
+:root { --bg: #fafaf8; --fg: #1c1c1a; --dim: #6b6b66; --line: #d8d8d2; --accent: #0a6e6e; --bad: #b3261e; --card: #f1f1ed; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) { --bg: #161615; --fg: #e8e8e3; --dim: #9a9a93; --line: #34342f; --accent: #4fc1c1; --bad: #f2867e; --card: #1f1f1d; }
+}
+:root[data-theme="dark"] { --bg: #161615; --fg: #e8e8e3; --dim: #9a9a93; --line: #34342f; --accent: #4fc1c1; --bad: #f2867e; --card: #1f1f1d; }
+body { background: var(--bg); color: var(--fg); font: 15px/1.5 system-ui, sans-serif; margin: 0; padding: 24px 16px; }
+main { max-width: 620px; margin: 0 auto; }
+a { color: var(--accent); }
+h1 { font-size: 22px; margin: 0 0 4px; }
+.lede { color: var(--dim); margin: 0 0 20px; }
+label { display: block; font-size: 13px; color: var(--dim); margin: 16px 0 4px; }
+select { font: inherit; width: 100%; box-sizing: border-box; padding: 8px; border: 1px solid var(--line); border-radius: 6px; background: var(--bg); color: var(--fg); }
+.app { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-top: 12px; }
+.app h2 { font-size: 17px; margin: 0; }
+.app .meta { color: var(--dim); font-size: 13px; margin: 2px 0 10px; }
+.app .about { margin: 0 0 12px; }
+.buttons { display: flex; gap: 8px; flex-wrap: wrap; }
+button { font: inherit; padding: 8px 16px; border: 0; border-radius: 6px; background: var(--accent); color: var(--bg); font-weight: 600; cursor: pointer; }
+button.second { background: transparent; color: var(--accent); border: 1px solid var(--accent); }
+button:disabled { opacity: .4; cursor: default; }
+progress { width: 100%; height: 8px; margin-top: 16px; }
+#log { margin-top: 12px; font: 13px/1.5 ui-monospace, monospace; white-space: pre-wrap; overflow-wrap: anywhere; }
+.bad { color: var(--bad); }
+.note { border-left: 3px solid var(--bad); padding: 6px 12px; margin: 12px 0; }
+</style>
+</head>
+<body>
+<main>
+<h1>Apps for Hako</h1>
+<p class="lede">With the unit on USB and the launcher's menu showing: <b>Try it</b> runs an app from
+the unit's memory, writing nothing; <b>Install</b> puts it on the unit's disk, in the menu from then on.
+Chrome or Edge, and allow MIDI when the browser asks. Or copy an app by hand:
+<a href="/docs/copying-apps">how</a>. Back to <a href="/docs/owners">Hako's guide</a>.</p>
+<div id="problem" class="note" hidden></div>
+<label for="port">The unit's MIDI port</label>
+<select id="port"><option>—</option></select>
+<section id="apps"></section>
+<progress id="bar" value="0" max="1" hidden></progress>
+<div id="log" aria-live="polite"></div>
+</main>
+<script type="module">
+import * as C from './catalogue.mjs';
+
+const $ = id => document.getElementById(id);
+let access = null, waiting = null, busy = false;
+
+function log(s, bad) {
+  const d = document.createElement('div');
+  d.textContent = s;
+  if (bad) d.className = 'bad';
+  $('log').appendChild(d);
+}
+
+function ports() {
+  const sel = $('port'), outs = [...access.outputs.values()];
+  sel.innerHTML = '';
+  outs.forEach(o => {
+    const opt = document.createElement('option');
+    opt.value = o.id;
+    opt.textContent = o.name;
+    if (/ELZ/.test(o.name)) opt.selected = true;
+    sel.appendChild(opt);
+  });
+  if (!outs.length) sel.innerHTML = '<option>no MIDI ports: is the unit on USB, the menu showing?</option>';
+  enable();
+}
+
+function enable() {
+  document.querySelectorAll('.app button').forEach(b => { b.disabled = busy || !access || !access.outputs.size; });
+}
+
+// The link catalogue.mjs talks over: the chosen output, and the input of the same name.
+function link() {
+  const out = access.outputs.get($('port').value);
+  if (!out) return null;
+  const name = out.name;
+  const o = [...access.outputs.values()].find(p => p.name === name && p.state === 'connected');
+  const i = [...access.inputs.values()].find(p => p.name === name && p.state === 'connected');
+  if (!o || !i) return null;
+  i.onmidimessage = e => {
+    const d = e.data;
+    if (d.length < 7 || d[0] !== 0xF0 || d[1] !== 0x7D || d[2] !== 0x45 || d[3] !== 0x4C || d[4] !== 0x5A || !waiting) return;
+    const w = waiting;
+    waiting = null;
+    w(Array.from(d.subarray(5, d.length - 1)));
+  };
+  return {
+    send: m => o.send(m),
+    reply: ms => new Promise(res => {
+      const t = setTimeout(() => { waiting = null; res(null); }, ms);
+      waiting = r => { clearTimeout(t); res(r); };
+    }),
+  };
+}
+
+async function fetchBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ': ' + r.status);
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+async function act(cat, what) {
+  $('log').textContent = '';
+  const l = link();
+  if (!l) return log('no answer: ' + C.NEEDS, true);
+  busy = true;
+  enable();
+  $('bar').hidden = false;
+  $('bar').value = 0;
+  try {
+    await (what === 'install' ? C.install : C.tryIt)(cat, {
+      link: l, reopen: link, fetch: fetchBytes, log, progress: f => { $('bar').value = f; },
+    });
+    $('bar').value = 1;
+  } catch (e) {
+    log(e.message, true);
+  }
+  busy = false;
+  enable();
+}
+
+function show(cat, from) {
+  const d = document.createElement('div');
+  d.className = 'app';
+  d.innerHTML = '<h2></h2><div class="meta"></div><p class="about"></p><div class="buttons"></div>';
+  d.querySelector('h2').textContent = cat.name;
+  const kb = Math.ceil((cat.bytes ?? cat.files.reduce((s, f) => s + f.size, 0)) / 1024);
+  d.querySelector('.meta').textContent = [cat.version && 'version ' + cat.version, kb + ' KB on the disk',
+    cat.folder + '/', new URL(from, location.href).host].filter(Boolean).join(' · ');
+  d.querySelector('.about').textContent = cat.about || '';
+  const b = d.querySelector('.buttons');
+  for (const [label, what, cls] of [['Try it', 'try', ''], ['Install', 'install', 'second']]) {
+    const e = document.createElement('button');
+    e.textContent = label;
+    if (cls) e.className = cls;
+    e.onclick = () => act(cat, what);
+    b.appendChild(e);
+  }
+  $('apps').appendChild(d);
+}
+
+async function catalogues() {
+  let urls = [];
+  try {
+    urls = (await (await fetch('catalogues.json')).json()).catalogues || [];
+  } catch (e) { /* none listed */ }
+  const extra = new URLSearchParams(location.search).getAll('catalogue');
+  for (const u of [...urls, ...extra]) {
+    try {
+      const r = await fetch(u);
+      if (!r.ok) throw new Error(String(r.status));
+      const cat = await r.json();
+      // file URLs relative to the catalogue's own
+      cat.files = cat.files.map(f => ({ ...f, url: new URL(f.url, new URL(u, location.href)).href }));
+      C.plan(cat);
+      show(cat, u);
+    } catch (e) {
+      log(`couldn't load the catalogue ${u}: ${e.message}`, true);
+    }
+  }
+  enable();
+}
+
+catalogues();
+const got = await C.midiAccess(navigator, location);
+if (got.problem) {
+  $('problem').hidden = false;
+  $('problem').textContent = 'This page ' + got.problem + '.';
+} else {
+  access = got.access;
+  access.onstatechange = ports;
+  ports();
+}
+</script>
+</body>
+</html>

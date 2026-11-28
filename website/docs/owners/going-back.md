@@ -1,4 +1,5 @@
 ---
+slug: /going-back
 sidebar_position: 3
 title: Going back to stock
 ---
@@ -20,7 +21,7 @@ The apps' folders stay on the disk, harmless; delete them if you like. To come b
 ## STOCK/
 
 Your downloaded `ELZ_1.bin` in `STOCK/` on the disk lets the launcher's STOCK app start the stock
-instrument without flashing ([Install](./install.md), step 3), and keeps the file at hand for
+instrument without flashing ([Keep the stock synth](./keep-stock.md)), and keeps the file at hand for
 going back. Nothing of Sonicware's is in Hako: the folder is for your own download.
 
 How STOCK does it: the update file isn't signed, encrypted or compressed. Its SYSTEM part is a

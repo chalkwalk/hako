@@ -27,8 +27,8 @@ export default function Home(): ReactNode {
         <p className={styles.tagline}>a firmware platform for the Sonicware ELZ_1</p>
         <p className={styles.small}>Unofficial: not by, affiliated with or supported by Sonicware.</p>
         <div className={styles.buttons}>
-          <Link className="button button--primary button--lg" to="/docs/install">Install</Link>
-          <Link className="button button--secondary button--lg" to="/docs/tutorial">Write an app</Link>
+          <Link className="button button--primary button--lg" to="/docs/owners">I have an ELZ_1</Link>
+          <Link className="button button--secondary button--lg" to="/docs/tutorial">I want to write an app</Link>
         </div>
       </header>
       <main className={styles.features}>
