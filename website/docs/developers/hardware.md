@@ -1,6 +1,6 @@
 ---
 slug: /hardware
-sidebar_position: 7
+sidebar_position: 13
 title: Hardware notes
 ---
 

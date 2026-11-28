@@ -1,5 +1,5 @@
 ---
-sidebar_position: 5
+sidebar_position: 6
 slug: /copying-apps
 title: Copy apps by hand
 ---

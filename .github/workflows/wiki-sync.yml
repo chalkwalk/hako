@@ -57,6 +57,13 @@ jobs:
         run: |
           find wiki-repo -maxdepth 1 -name '*.md' -delete
           cp website/docs/*.md wiki-repo/
+          # the two faces' folders, flat: a folder's index.md is the page named for the folder
+          for d in owners developers; do
+            for f in website/docs/$d/*.md; do
+              n=$(basename "$f"); [ "$n" = index.md ] && n=$d.md
+              cp "$f" "wiki-repo/$n"
+            done
+          done
 
       - name: Transform for the wiki
         if: steps.wiki.outputs.exists == 'true'

@@ -68,9 +68,11 @@ def convert_links(body, page_titles):
         text, target = match.group(1), match.group(2)
         return "[{}]({})".format(text, "Home" if target == "intro" else target)
 
-    return re.sub(
-        r"\[([^\]]+)\]\((?:\./|\.\./docs/)?([a-zA-Z0-9_-]+)\.md\)", repl, body
+    body = re.sub(
+        r"\[([^\]]+)\]\((?:\./|\.\./)?(?:docs/)?(?:owners/|developers/)?([a-zA-Z0-9_-]+)\.md\)", repl, body
     )
+    # the site's own pages outside the docs (the Apps page) by their full address
+    return body.replace("](pathname:///", "](https://hako.chalkwalkmusic.com/")
 
 
 def main(wiki_dir):

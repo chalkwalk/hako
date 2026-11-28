@@ -1,6 +1,6 @@
 ---
 slug: /going-back
-sidebar_position: 3
+sidebar_position: 7
 title: Going back to stock
 ---
 

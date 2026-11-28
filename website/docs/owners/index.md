@@ -1,4 +1,5 @@
 ---
+sidebar_position: 2
 slug: /owners
 title: For owners
 ---
