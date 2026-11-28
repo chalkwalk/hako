@@ -7,7 +7,7 @@ import styles from './index.module.css';
 const features = [
   {
     title: 'Try apps, risk nothing',
-    body: 'Flash the loader once with the unit’s own SYSTEM UPDATE. Apps are files on its disk or a USB stick; the stock firmware is always one SYSTEM UPDATE away.',
+    body: 'Flash the loader once with the unit’s own SYSTEM UPDATE. Apps are files on its disk or a USB stick; with your own copy of Sonicware’s firmware, the launcher starts the stock instrument too.',
   },
   {
     title: 'From your computer in a second',

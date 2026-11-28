@@ -12,6 +12,13 @@ bootloader and its boot menu are never written, so SYSTEM UPDATE with Sonicware'
 brings the stock firmware back ([Going back](./going-back.md)). The SDK's flash writer refuses any
 address outside the USB disk's area.
 
+## Can I still use the stock synth?
+
+Yes. Put your own copy of Sonicware's firmware in `STOCK/` on the unit's disk and choose STOCK in
+the launcher's menu: it starts the stock instrument from that file, without flashing, and it
+becomes the default, so the unit starts as the stock synth at power-on. Hold MENU while switching
+on for Hako's menu ([Install](./install.md), step 3). It is tested with Sonicware's v7.0.
+
 ## Is this Sonicware's?
 
 No. Hako is not by, affiliated with or supported by Sonicware, and contains nothing of

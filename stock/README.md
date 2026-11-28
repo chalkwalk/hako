@@ -12,8 +12,9 @@ unit (2026-11-28):
 
 - **The power line.** Its start-up drops GP4[12] for a while, counting on the power button still
   being held. `keeper.S`, loaded onto PRU0 just before the jump, sets the line again every 11 µs for
-  about 6 s and halts. `keeper.h` holds it assembled (binutils `--target=pru`); the build doesn't
-  need a PRU assembler.
+  about 6 s and halts. `keeper.h` holds it assembled; the build doesn't need a PRU assembler. To change
+  it, build binutils with `--target=pru` (only `as`, `ld`, `objcopy`) and follow the commands at the
+  top of `keeper.S`.
 - **The panel's window.** It only writes pixels, into whatever window was left: set full-screen.
 - **The controllers.** The LCD controller, USB0 and McASP0 go through a PSC reset.
 

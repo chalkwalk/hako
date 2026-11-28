@@ -3,7 +3,8 @@
 
 **A firmware platform for the Sonicware ELZ_1**: a loader you flash once with the unit's own
 SYSTEM UPDATE, a launcher that starts apps from its disk, a USB stick or straight from your
-computer, and an SDK to write those apps in plain C.
+computer, and an SDK to write those apps in plain C. With your own copy of Sonicware's firmware
+on the disk, the launcher starts the stock instrument too, without flashing.
 
 > Unofficial. Hako is not by, affiliated with or supported by Sonicware. It is for the original
 > ELZ_1 only (not the ELZ_1 *play* or *core*). It contains nothing of Sonicware's firmware, and

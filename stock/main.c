@@ -19,8 +19,8 @@
  * sets the panel's window, only writes pixels (so the full screen, as at the panel's reset); and
  * it expects the LCD controller, USB0 and McASP0 as at power-on (so each through a reset). Before
  * the jump, the rescue timer, interrupts and the audio DMA are stopped too, and the caches written
- * back. The stock firmware's sections lie below the loader (v2-v7: 0xC0F...-0xC141B478),
- * well below this app, so copying them overwrites nothing that runs. */
+ * back. The sections must lie below the loader's address, well below this app, so copying them
+ * overwrites nothing that runs. */
 #include <stdio.h>
 #define CON_Y0 40
 #include "app.h"

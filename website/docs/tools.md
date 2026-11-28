@@ -26,6 +26,9 @@ more about each.
 | `hako install FILE --as NAME/SUB/FILE.EXT` | write a file into an app's folder |
 | `hako open NAME` | start `NAME.APP` from the disk, as if picked in the menu |
 | `hako stock FILE` | check your Sonicware firmware (the zip or its `ELZ_1.bin`) and write it to `STOCK/` for the STOCK app |
+| `hako stock` | with the unit's disk mounted: move the `ELZ_1.bin` a Sonicware update left in its root into `STOCK/` |
+| `hako setup [DISK]` | from the boot menu's USB MSC: keep Sonicware's `ELZ_1.bin` in `STOCK/`, put Hako on; then SYSTEM UPDATE |
+| `hako uninstall [DISK]` | from the boot menu's USB MSC: Sonicware's `ELZ_1.bin` back in the root; then SYSTEM UPDATE |
 | `hako menu` | back to the launcher's menu |
 | `hako recover` | after a reset: wait for the unit and get to the menu |
 | `hako disk unit\|computer` | who writes the unit's disk |

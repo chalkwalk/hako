@@ -10,8 +10,10 @@ Hako is a firmware platform for the **Sonicware ELZ_1** synthesizer: a small loa
 once with the unit's own SYSTEM UPDATE, a launcher that starts apps, and an SDK for writing them.
 
 - **For owners:** install it, then try the apps people write: copy them to the unit's disk or a
-  USB stick and pick one from the menu. Going back to the stock instrument is one SYSTEM UPDATE
-  away ([Going back](./going-back.md)).
+  USB stick and pick one from the menu. With your own copy of Sonicware's firmware in `STOCK/`,
+  the launcher starts the stock instrument too, without flashing, and can make it the default
+  ([Install](./install.md), step 3). Going back for good is one SYSTEM UPDATE away
+  ([Going back](./going-back.md)).
 - **For developers:** the whole machine in plain C: a 372 MHz floating-point DSP, 64 MB of RAM,
   a 240x320 screen, 37 keys and buttons, five encoders, stereo audio in and out, USB. Build on
   Linux, and run your app straight into the unit's memory over USB MIDI in a second or two
@@ -32,3 +34,5 @@ never touches, can always put the stock firmware back.
    folder) and on a USB stick, starts the one you pick, and remembers it for next time.
 3. **Apps** own the whole unit while they run. Three quick clicks of the power button go back to
    the launcher; an app that hangs comes back to it by itself.
+4. **STOCK** is the app that starts Sonicware's own firmware from `STOCK/ELZ_1.BIN` on the disk:
+   the stock instrument, unchanged, beside the platform.
