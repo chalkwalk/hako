@@ -18,6 +18,7 @@ The documentation, with the install guide and the tutorial, is at
 |---|---|
 | [`loader/`](loader/README.md) | the program flashed in place of the stock one: starts `APP.BIN` from the disk |
 | [`launcher/`](launcher/README.md) | the menu of apps; runs apps sent over USB MIDI |
+| [`stock/`](stock/README.md) | STOCK: starts the owner's own copy of Sonicware's firmware from the disk |
 | [`sdk/`](sdk/README.md) | the headers an app is written with: screen, controls, audio, USB, disk |
 | [`examples/`](examples/README.md) | six apps, each adding one thing: the tutorial's code |
 | [`tools/`](tools/hako/cli.py) | `hako`: build, run, install, drive and test apps from a Linux computer |

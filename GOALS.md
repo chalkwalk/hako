@@ -15,7 +15,7 @@ but has never been tried on them.
 - **G2** A developer goes from a checkout to their own app running from RAM in one sitting, by
   the tutorial.
 - **G3** The unit can still boot the stock instrument: the owner puts their own copy of
-  Sonicware's firmware file in `STOCK/` on the disk (planned).
+  Sonicware's firmware file in `STOCK/` on the disk, and the launcher's STOCK app starts it.
 - **G4** Everything shipped is built by GCC from this repository.
 
 ## Non-goals

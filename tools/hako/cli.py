@@ -10,6 +10,7 @@ On the unit (over USB MIDI; the launcher, or an app built with sdk/app.h):
     hako run APP.BIN                    run an app from RAM: nothing is written to the disk
     hako install FILE [--as NAME]       write NAME.APP (into NAME/) or FOLDER/FILE to the disk
     hako open NAME                      start NAME.APP from the disk
+    hako stock FILE                     your Sonicware firmware onto the disk, for STOCK to start
     hako menu                           back to the launcher's menu
     hako recover                        wait for the unit after a reset, and get to the menu
     hako disk [unit|computer]           who writes the unit's disk
@@ -65,7 +66,7 @@ def main(argv=None):
         port.close()
         return 0
     simple = dict(pack="appfile", image="image", check="check", disk="disk", test="test",
-                  film="film", listen="listen", play="play", clock="clock")
+                  film="film", listen="listen", play="play", clock="clock", stock="stock")
     if cmd in simple:
         try:
             mod = importlib.import_module("." + simple[cmd], __package__)

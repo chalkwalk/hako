@@ -38,7 +38,16 @@ There is no release zip yet. Until there is, build the files from the repository
 - **MINUS on an app, then OK** empties its `DATA/` folder: the app as it came, its own saved
   files gone.
 
-## 3. Keep the stock firmware at hand
+## 3. Keep the stock instrument (recommended)
 
-Download the ELZ_1 firmware from Sonicware's website and keep it in `STOCK/` on the disk. See
-[Going back](./going-back.md).
+Hako can start Sonicware's own firmware from the disk, so the unit stays the synth it was and
+gains the platform beside it. Nothing more is flashed.
+
+1. Download the ELZ_1 firmware from Sonicware's website: a zip with `ELZ_1.bin` inside.
+2. While the launcher's menu shows, copy `ELZ_1.bin` into the `STOCK/` folder on the unit's disk
+   and eject. Or, with Hako's tools: `hako stock THE.zip`.
+3. Choose **STOCK** in the menu. It reads the file for about 4 s, then Sonicware's screen appears.
+
+STOCK is now the default, so the unit starts the stock instrument at power-on. **Hold MENU**
+while switching on for Hako's menu; choose another app there to make it the default instead.
+The same file takes the unit back to stock for good: [Going back](./going-back.md).

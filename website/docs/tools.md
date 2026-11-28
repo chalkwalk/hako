@@ -25,6 +25,7 @@ more about each.
 | `hako install FILE --as NAME.APP` | write an app into its own folder, `NAME/NAME.APP` |
 | `hako install FILE --as NAME/SUB/FILE.EXT` | write a file into an app's folder |
 | `hako open NAME` | start `NAME.APP` from the disk, as if picked in the menu |
+| `hako stock FILE` | check your Sonicware firmware (the zip or its `ELZ_1.bin`) and write it to `STOCK/` for the STOCK app |
 | `hako menu` | back to the launcher's menu |
 | `hako recover` | after a reset: wait for the unit and get to the menu |
 | `hako disk unit\|computer` | who writes the unit's disk |

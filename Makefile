@@ -56,6 +56,7 @@ app_name = $(word 2,$(subst -, ,$(1)))
 LIBS_launcher := fatfs usbhost
 LIBS_04-files := fatfs
 LIBS_05-usbhost := usbhost fatfs
+LIBS_stock := fatfs
 # $(call APP_RULES,NAME,SOURCE_DIR,LIBS)
 define APP_RULES
 work/apps/$(1)/APP.BIN: $(wildcard $(2)/*.c) $(wildcard $(2)/*.h) $(SDK_H) $(3:%=work/lib/%.a) tools/hako/appfile.py
@@ -69,6 +70,10 @@ APPS :=
 ifneq ($(wildcard launcher/main.c),)
 $(eval $(call APP_RULES,launcher,launcher,$(LIBS_launcher)))
 APPS += launcher
+endif
+ifneq ($(wildcard stock/main.c),)
+$(eval $(call APP_RULES,stock,stock,$(LIBS_stock)))
+APPS += stock
 endif
 $(foreach e,$(EXAMPLES),$(eval $(call APP_RULES,$(call app_name,$(e)),examples/$(e),$(LIBS_$(e)))))
 APPS += $(foreach e,$(EXAMPLES),$(call app_name,$(e)))
