@@ -16,7 +16,7 @@ moved Sonicware's v7.0 from the root into STOCK/) and SYSTEM UPDATE gave Hako ag
 stock through STOCK. The boot menu's USB MSC shows as `usb-SNCWR_ELZ_1_00000000` (it can't be
 ejected; unmounting is enough); setup found it by its contents. The repository is public
 since 2026-11-28 evening, and the site is live at https://hako.chalkwalkmusic.com (Pages from
-`deploy.yml`, HTTPS enforced). The wiki waits for its first page.
+`deploy.yml`, HTTPS enforced). The wiki is filled from `website/docs` by `wiki-sync.yml` on each push.
 
 ## Next
 
