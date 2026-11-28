@@ -19,4 +19,8 @@ unit (2026-11-28):
 
 It must start from the disk, not with `hako run`: a RAM-run starts the watchdog, which can't be
 stopped and which the stock firmware doesn't kick. `hako stock FILE` checks a file the same way
-(`tools/hako/stock.py`, tested in `tests/host/stock.py`) and installs it.
+(`tools/hako/stock.py`, tested in `tests/host/stock.py`), says by SHA-256 whether it is one of
+Sonicware's official files, and installs it; `hako stock` alone moves the `ELZ_1.bin` a Sonicware
+update left in the disk's root into `STOCK/`. The sections must end below the loader's address
+(0xC141B480): every release v2-v7 does, and a loader image doesn't, so STOCK never starts a loader
+and the launcher again in a loop. Tested with v7.0; it says so on screen for any other version.

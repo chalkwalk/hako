@@ -56,12 +56,15 @@ check(stock.firmware(good) == (7, 0, 124), "a whole file is accepted, its versio
 check(refused(good[:-1]), "a short file is refused")
 check(refused(good[:60] + bytes([good[60] ^ 1]) + good[61:]), "a flipped byte is refused (the file's CRC)")
 check(refused(update([(0xC10A1C00, b"\x01" * 64)], 0xC10A1C10, fix=False)), "CRCs not filled in: refused")
-check(refused(update([(0xC17FFFF0, b"\x01" * 32)], 0xC17FFFF0)), "a section reaching into the apps' memory is refused")
+check(refused(update([(0xC141B470, b"\x01" * 32)], 0xC141B470)), "a section reaching the loader's address is refused")
+check(refused(update([(0xC141B480, b"\x01" * 4)], 0xC141B480)), "a loader image (Hako's, at 0xC141B480) is refused: no loop")
 check(refused(update([(0xC1800000, b"\x01" * 4)], 0xC1800000)), "a section in the apps' memory is refused")
 check(refused(update([(0x11800000, b"\x01" * 4)], 0x11800000)), "a section below DDR is refused")
 check(refused(update([(0xC10A1C00, b"\x01" * 64)], 0xC0000000)), "an entry outside every section is refused")
 check(refused(b"PK" + good), "not an update file: refused")
-check(not refused(update([(0xC17FFFF0, b"\x01" * 16)], 0xC17FFFF0)), "a section ending exactly at the apps' memory is fine")
+check(not refused(update([(0xC141B470, b"\x01" * 16)], 0xC141B470)), "a section ending exactly at the loader's address is fine")
+check(stock.official(good) is None, "a made-up file isn't official")
+check(stock.OFFICIAL.get("488279efdb1da33b3fd007222e1f1fe67d4060da42877c2dfe0c5f01d0435ec9") == stock.TESTED, "v7.0's hash is the tested one")
 
 z = io.BytesIO()
 with zipfile.ZipFile(z, "w") as zf:

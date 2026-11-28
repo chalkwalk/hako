@@ -27,7 +27,9 @@
 #include "ffdisk.h"
 #include "keeper.h"
 
-#define STOCK_TOP       0xC1800000u         /* the sections must end below the apps' memory */
+#define STOCK_TOP       0xC141B480u         /* the sections must end below the loader's address: every
+                                             * stock release does, and a loader image (ours, left in the
+                                             * root as ELZ_1.BIN) doesn't, so STOCK can't start a loop */
 #define STOCK_BOTTOM    0xC0000000u
 #define STOCK_MAX       (6u << 20)          /* v7's file is 3.07 MB */
 #define T_SYSTEM        3                   /* cmtd entry type: the mmtd block */
@@ -111,7 +113,7 @@ static uint32_t load(uint32_t *len, const char **why)
     return off;
 }
 
-/* Each section inside the block, and where it goes below the apps' memory; the entry among them */
+/* Each section inside the block, and where it goes below the loader; the entry among them */
 static int sections_ok(const uint8_t *m, uint32_t size)
 {
     uint32_t i, p = 0x24, n = le32(m + 0x1C), entry = le32(m + 0x18);
@@ -230,13 +232,17 @@ int main(void)
     say(0, "reading STOCK/ELZ_1.BIN", C_WHITE);
     off = load(&len, &why);
     if (!why && !sections_ok(img + off, le32(img + off + 0x10)))
-        why = "ELZ_1.BIN: sections out of place";
+        why = "ELZ_1.BIN: not Sonicware's firmware";
     if (why)
         app_halt(why);
     snprintf(buf, sizeof buf, "SYSTEM v%lu.%lu build %lu",
              (unsigned long)le32(img + off + 4), (unsigned long)le32(img + off + 8),
              (unsigned long)le32(img + off + 12));
     say(1, buf, C_WHITE);
+    if (le32(img + off + 4) != 7 || le32(img + off + 8) != 0) {
+        say(3, "tested with v7.0 only", C_YELLOW);
+        delay_ms(1500);
+    }
     say(2, "starting Sonicware's firmware", C_GREY);
     delay_ms(300);
     start(img + off);

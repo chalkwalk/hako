@@ -11,7 +11,7 @@ shows the splash, starts the default app (or the menu, with MENU held) and from 
 app returns to. The loader is the only thing flashed; everything above it is a file (PRINCIPLES §2).
 
 **STOCK** (`stock/`) is an app that does the bootloader's job for the owner's own Sonicware update
-file, `STOCK/ELZ_1.BIN`: it copies the SYSTEM part's sections below the apps' memory and jumps to
+file, `STOCK/ELZ_1.BIN`: it copies the SYSTEM part's sections into place (below the loader's address, so never a loader image) and jumps to
 its entry, after putting back what the stock firmware expects of a power-on (the PRU holding the
 power line through its start-up, the panel's window, the LCD controller, USB0 and McASP0 reset).
 It runs from the disk only: a RAM-run starts the watchdog, which the stock firmware doesn't kick.
