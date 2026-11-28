@@ -35,6 +35,6 @@ but has never been tried on them.
 
 ## The first release
 
-The platform zip (the loader's `ELZ_1.BIN`, the launcher, the examples, `STOCK/README.TXT`,
+The platform zip (the loader's `ELZ_1.BIN`, the launcher, STOCK, `STOCK/README.TXT`,
 install notes, checksums, licences) and the SDK, once the GCC loader has been flashed on the
 developer's unit and someone else has followed the install page.

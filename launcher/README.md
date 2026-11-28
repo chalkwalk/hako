@@ -4,7 +4,7 @@
 A menu of apps on the unit. The flashed [loader](../loader/README.md) starts it as `APP.BIN`; it
 starts the apps, from the unit's disk, from a USB stick, or over USB MIDI straight into RAM.
 
-    make disk           # work/disk/: the launcher as APP.BIN, each example in its own folder
+    make disk           # work/disk/: the launcher as APP.BIN, and STOCK/
 
 Copy all of `work/disk/` to the root of the unit's disk (boot menu, **USB MSC**), next to
 `ELZ_1.BIN`.

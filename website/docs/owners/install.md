@@ -23,8 +23,8 @@ There is no release zip yet. Until there is, build the files from the repository
    By hand: if the disk already has an `ELZ_1.bin` in its root, it is most likely Sonicware's, left there
    by your last firmware update: keep it for [the stock synth](./keep-stock.md) by moving it into the `STOCK/` folder
    (make the folder) instead of overwriting it. Then copy Hako's `ELZ_1.BIN` to the root of the
-   disk, and everything in the zip's `disk/` folder next to it: `APP.BIN` (the launcher), the app
-   folders, `STOCK/`.
+   disk, and everything in the zip's `disk/` folder next to it: `APP.BIN` (the launcher) and
+   `STOCK/`. Apps come after, the ones you choose ([Get apps](./apps.md)).
 4. Eject the disk on the computer, then choose **SYSTEM UPDATE** on the unit.
 5. It flashes and restarts. You see `Hako loader 0.2.0` for a moment, then the splash, then the
    launcher's menu.

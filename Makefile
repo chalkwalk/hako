@@ -3,7 +3,7 @@
 #
 #   make             every app (launcher/, examples/*): work/apps/NAME/APP.BIN
 #   make image       work/image/ELZ_1.BIN: the loader, the file the unit's SYSTEM UPDATE flashes
-#   make disk        work/disk/: what goes on the unit's disk (launcher, examples, STOCK/)
+#   make disk        work/disk/: what goes on the unit's disk (the launcher, STOCK)
 #   make test        the host tests (tests/host/run.sh): the last line must say ALL PASS
 #   make check       nothing built calls outside itself (`hako check`)
 #   make clean
@@ -95,12 +95,13 @@ work/image/ELZ_1.BIN: work/loader/app.out tools/hako/image.py
 	$(HAKO) image $< $@ --version $(VERSION)
 endif
 
-# The disk: APP.BIN (the launcher, as the loader reads it), each example in its own folder as
-# NAME/NAME.APP (LZ4: the launcher unpacks it), and STOCK/ for the owner's own firmware file
+# The disk: APP.BIN (the launcher, as the loader reads it), STOCK/STOCK.APP (LZ4: the launcher
+# unpacks it) and STOCK/ for the owner's own firmware file. The examples stay off it: they are for
+# developers, who run them from RAM (`hako run`), and an owner's disk is small (8 MB).
 disk: apps
 	@rm -rf work/disk && mkdir -p work/disk/STOCK
 	cp work/apps/launcher/APP.BIN work/disk/APP.BIN
-	@for a in $(filter-out launcher,$(APPS)); do n=$$(echo $$a | tr a-z A-Z); mkdir -p work/disk/$$n; \
+	@for a in stock; do n=$$(echo $$a | tr a-z A-Z); mkdir -p work/disk/$$n; \
 	    $(HAKO) pack --lz4 work/apps/$$a/APP.BIN work/disk/$$n/$$n.APP || exit 1; done
 	cp docs/STOCK.TXT work/disk/STOCK/README.TXT
 	@cd work/disk && sha256sum APP.BIN */*.APP
