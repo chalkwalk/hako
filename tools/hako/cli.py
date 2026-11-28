@@ -6,6 +6,10 @@ Building:
     hako image loader.out ELZ_1.BIN     the loader as the update file SYSTEM UPDATE flashes
     hako check ELF...                   nothing calls outside itself
 
+Installing (on the unit's disk, mounted from the boot menu's USB MSC; then SYSTEM UPDATE):
+    hako setup [DISK]                   keep Sonicware's ELZ_1.bin in STOCK/, put Hako on
+    hako uninstall [DISK]               Sonicware's ELZ_1.bin back in the root
+
 On the unit (over USB MIDI; the launcher, or an app built with sdk/app.h):
     hako run APP.BIN                    run an app from RAM: nothing is written to the disk
     hako install FILE [--as NAME]       write NAME.APP (into NAME/) or FOLDER/FILE to the disk
@@ -67,6 +71,9 @@ def main(argv=None):
         return 0
     simple = dict(pack="appfile", image="image", check="check", disk="disk", test="test",
                   film="film", listen="listen", play="play", clock="clock", stock="stock")
+    if cmd in ("setup", "uninstall"):
+        from . import setup
+        return setup.main(rest, cmd)
     if cmd in simple:
         try:
             mod = importlib.import_module("." + simple[cmd], __package__)

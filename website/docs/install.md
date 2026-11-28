@@ -17,7 +17,9 @@ There is no release zip yet. Until there is, build the files from the repository
 
 1. Switch the unit on while holding **OSCILLATOR**: the boot menu.
 2. Choose **USB MSC**. The unit's disk appears on the computer.
-3. If the disk already has an `ELZ_1.bin` in its root, it is most likely Sonicware's, left there
+3. With Hako's tools: `hako setup`. It keeps Sonicware's `ELZ_1.bin` (your last update's, if it is
+   still in the root) by moving it into `STOCK/`, then copies Hako on, touching nothing else.
+   By hand: if the disk already has an `ELZ_1.bin` in its root, it is most likely Sonicware's, left there
    by your last firmware update: keep it for step 3 below by moving it into the `STOCK/` folder
    (make the folder) instead of overwriting it. Then copy Hako's `ELZ_1.BIN` to the root of the
    disk, and everything in the zip's `disk/` folder next to it: `APP.BIN` (the launcher), the app
