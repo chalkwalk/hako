@@ -36,6 +36,10 @@ export default function Home(): ReactNode {
           <img src="/img/screens/splash.png" alt="Hako starting on the ELZ_1" width={240} height={320} />
           <figcaption>Hako starting on the ELZ_1</figcaption>
         </figure>
+        <figure>
+          <img src="/img/screens/launcher.png" alt="The launcher's menu: Shuttle the default, STOCK, and an app on a USB stick" width={240} height={320} />
+          <figcaption>The launcher: apps on the unit and on a USB stick</figcaption>
+        </figure>
       </section>
       <main className={styles.features}>
         {features.map((f) => (

@@ -12,6 +12,7 @@ on the disk, the launcher starts the stock instrument too, without flashing.
 
 <p align="center">
   <img src="website/static/img/screens/splash.png" width="240" alt="Hako starting on the ELZ_1">
+  <img src="website/static/img/screens/launcher.png" width="240" alt="The launcher's menu: Shuttle the default, STOCK, and an app on a USB stick">
 </p>
 
 The documentation, with the install guide and the tutorial, is at

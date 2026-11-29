@@ -19,7 +19,7 @@ build() { name=$1; shift; $CC -o "$out/$name" "$@" || { no "$name does not build
 below_ok() { head -c 8388608 "$1" | tr -d '\377' | wc -c | grep -qx 0; }
 
 # plain tests: build, run
-for t in paths audio_ring_test clock_test watchdog_test controls_test lab_test wav_test splash; do
+for t in paths audio_ring_test clock_test watchdog_test controls_test lab_test wav_test splash menu; do
     has $t.c && build $t $here/$t.c -lm && { "$out/$t" "$out/$t.ppm" || no $t; }
 done
 
