@@ -25,9 +25,37 @@
 }
 .features {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
+  width: 100%;                  /* (its parent would grow to three 240 px columns: a phone scrolled sideways) */
+  box-sizing: border-box;
+  grid-template-columns: repeat(auto-fit, minmax(min(240px, 100%), 1fr));
   gap: 2rem;
   padding: 3rem 1rem;
   max-width: 1100px;
   margin: 0 auto;
+}
+
+.screens {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 1.5rem;
+  padding: 3rem 1rem 0;
+  max-width: 1100px;
+  margin: 0 auto;
+}
+.screens figure {
+  margin: 0;
+  width: min(240px, 100%);
+  text-align: center;
+}
+.screens img {
+  width: 100%;
+  image-rendering: pixelated;
+  border-radius: 4px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
+}
+.screens figcaption {
+  font-size: 0.9rem;
+  margin-top: 0.5rem;
+  opacity: 0.8;
 }

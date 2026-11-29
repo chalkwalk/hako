@@ -10,6 +10,10 @@ on the disk, the launcher starts the stock instrument too, without flashing.
 > ELZ_1 only (not the ELZ_1 *play* or *core*). It contains nothing of Sonicware's firmware, and
 > you can always go back to it.
 
+<p align="center">
+  <img src="website/static/img/screens/splash.png" width="240" alt="Hako starting on the ELZ_1">
+</p>
+
 The documentation, with the install guide and the tutorial, is at
 **[hako.chalkwalkmusic.com](https://hako.chalkwalkmusic.com)**.
 

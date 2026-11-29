@@ -31,6 +31,12 @@ export default function Home(): ReactNode {
           <Link className="button button--secondary button--lg" to="/docs/tutorial">I want to write an app</Link>
         </div>
       </header>
+      <section className={styles.screens}>
+        <figure>
+          <img src="/img/screens/splash.png" alt="Hako starting on the ELZ_1" width={240} height={320} />
+          <figcaption>Hako starting on the ELZ_1</figcaption>
+        </figure>
+      </section>
       <main className={styles.features}>
         {features.map((f) => (
           <div key={f.title}>
