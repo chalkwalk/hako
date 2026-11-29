@@ -55,6 +55,19 @@ def install_path(src, as_name=None):
     return name
 
 
+def fits_file(path):
+    """launcher 7's rule, which every launcher takes as FILE: 32 bytes, two folders at most."""
+    return len(path) <= 32 and path.count("/") <= 2
+
+
+def too_old(who, path):
+    """Why the launcher that answered `who` can't take path, or None."""
+    m = re.match(r"launcher (\d+)", who or "")
+    if m and int(m.group(1)) < 8 and not fits_file(path):
+        return "%s: needs launcher 8 or later (the unit has %s; a newer Hako takes it)" % (path, who)
+    return None
+
+
 def messages(data, path=None):
     """(message, expected ACK seq) for the whole transfer after the PING: an app to run,
     or with path a file to install."""
@@ -65,7 +78,7 @@ def messages(data, path=None):
         block = data[32:]
     else:
         sums = struct.pack("<II", len(data), zlib.crc32(data) & 0xFFFFFFFF)
-        if len(path) <= 32 and path.count("/") <= 2:        # launcher 7's rule: every launcher takes FILE
+        if fits_file(path):                                 # every launcher takes FILE
             yield message(FILE, encode7(path.encode().ljust(32, b"\0") + sums)), 0
         else:
             yield message(FILE_LONG, encode7(sums + path.encode())), 0
@@ -163,6 +176,7 @@ def launcher(dev):
     if who is None:
         raise SystemExit("no answer: the launcher's menu, or an app using reload.h, must be running")
     print("unit:", who)
+    port.who = who
     if who.startswith("launcher"):
         return port
     port.send(message(MENU))
@@ -187,6 +201,7 @@ def launcher(dev):
                 who = ping(port, 1)
                 if who and who.startswith("launcher"):
                     print(" there")
+                    port.who = who
                     return port
                 port.close()
             except OSError:
@@ -266,7 +281,10 @@ def main(argv=None):
                 f.write(msg)
         return
     check_app(a.app)
-    send(launcher(a.dev), data, path)
+    port = launcher(a.dev)
+    if path and too_old(port.who, path):
+        raise SystemExit(too_old(port.who, path))
+    send(port, data, path)
 
 
 def check_app(app):
