@@ -61,10 +61,15 @@ function launcher({ version = 'launcher 8', freeKB = 100000 } = {}) {
       else if (cmd === 6) {
         const f = decode7(body);
         const path = Buffer.from(f.subarray(0, 32)).toString().replace(/\0.*$/, '');
-        if (!C.pathOk(path)) return reply(0x7F, [9, ...Buffer.from('bad file name or size')]);
+        const deep = path.split('/').length > 3;      // launcher 7: two folders at most
+        if (!C.pathOk(path) || (deep && version < 'launcher 8')) return reply(0x7F, [9, ...Buffer.from('bad file name or size')]);
         file = { path, size: le(f, 32) }, data = [];
         ack(0);
-      } else if (cmd === 2) { file = null, data = [], ran = decode7(body); ack(0); }
+      } else if (cmd === 2) {                // BEGIN: format 1 only, as sdk/appsysex.h
+        const h = decode7(body);
+        if (Buffer.from(h.subarray(0, 4)).toString() !== 'eapp' || le(h, 4) !== 1) return reply(0x7F, [1, ...Buffer.from('not an APP.BIN header')]);
+        file = null, data = [], ran = h; ack(0);
+      }
       else if (cmd === 3) { data.push(...decode7(body.slice(2))); ack(body[0] | body[1] << 7); }
       else if (cmd === 7) {
         const p = file.path.includes('/') ? file.path : file.path.replace('.APP', '') + '/' + file.path;
@@ -145,10 +150,29 @@ for (const app of ['LONGNAME9.APP', 'synth.app', 'APP.BIN', 'OTHER.APP']) {
   check(u.disk.size === 3 && said.some(s => s.includes('launcher 7')), 'launcher 7: installed, the room unchecked said: ' + said.join(' | '));
 }
 
+// a file three folders deep: launcher 8 writes it; on launcher 7 it is left out, by name, the rest installed
+{
+  const deep = () => {
+    const c = good();
+    c.files.push(entry('SHUTTLE/DATA/PATCH/DE000001.CFG', 'https://x/GM.FNT'));
+    return c;
+  };
+  const u8 = launcher();
+  await C.install(deep(), { link: u8.link, fetch: fetcher });
+  check(u8.disk.size === 4 && u8.disk.has('SHUTTLE/DATA/PATCH/DE000001.CFG'), 'launcher 8: the deep file written: ' + [...u8.disk.keys()].join(' '));
+  const u7 = launcher({ version: 'launcher 7' });
+  const said = [];
+  const r = await C.install(deep(), { link: u7.link, fetch: fetcher, log: s => said.push(s) }).then(() => true, e => e.message);
+  check(r === true && u7.disk.size === 3 && !u7.disk.has('SHUTTLE/DATA/PATCH/DE000001.CFG')
+        && said.some(s => s.includes('SHUTTLE/DATA/PATCH/DE000001.CFG') && s.includes('launcher 7')),
+        'launcher 7: the deep file left out and named, the rest installed (' + r + '): ' + said.join(' | '));
+}
+
 // Try it: from RAM; a catalogue that needs its files has them installed first
 {
   const app = new Uint8Array(32 + 600);
   app.set(Buffer.from('eapp'), 0);
+  app[4] = 1;                               // format 1
   files['https://x/HELLO.APP'] = app;
   const cat = { name: 'Hello', folder: 'HELLO', app: 'HELLO.APP', files: [entry('HELLO/HELLO.APP', 'https://x/HELLO.APP')], bytes: app.length };
   let u = launcher();
@@ -163,6 +187,31 @@ for (const app of ['LONGNAME9.APP', 'synth.app', 'APP.BIN', 'OTHER.APP']) {
   await C.tryIt(needs, { link: u.link, fetch: fetcher, log: s => said.push(s) });
   check(u.ran() && [...u.disk.keys()].sort().join(' ') === 'SHUTTLE/GM.FNT SHUTTLE/MODULES/ACID.MOD'
         && said.some(s => /files/.test(s)), 'Try it, needs its files: they first, said; the app from RAM: ' + [...u.disk.keys()]);
+}
+
+// Try it with an app kept as format 2 (hako pack --lz4, as on the disk): sent unpacked, as format 1
+{
+  // 600 bytes of 'a' as one LZ4 block: 'a', then a match 1 back of 594, then 5 literals
+  const z = Uint8Array.from([0x1F, 0x61, 1, 0, 255, 255, 65, 0x50, 0x61, 0x61, 0x61, 0x61, 0x61]);
+  const app = new Uint8Array(32 + z.length);
+  app.set(Buffer.from('eapp'), 0);
+  const put = (o, v) => { app[o] = v & 255, app[o + 1] = v >> 8 & 255, app[o + 2] = v >> 16 & 255, app[o + 3] = v >>> 24; };
+  put(4, 2), put(8, 0xC1800000), put(12, 600), put(16, 0xC1800000), put(20, 0x1234), put(24, z.length);
+  app.set(z, 32);
+  files['https://x/PACKED.APP'] = app;
+  const cat = { name: 'Packed', folder: 'PACKED', app: 'PACKED.APP', files: [entry('PACKED/PACKED.APP', 'https://x/PACKED.APP')], bytes: app.length };
+  const u = launcher();
+  const r = await C.tryIt(cat, { link: u.link, fetch: fetcher }).then(() => true, e => e.message);
+  const ran = u.ran();
+  check(r === true && ran && ran.block.length === 600 && ran.block.every(b => b === 0x61) && ran.header[4] === 1
+        && ran.header[20] === 0x34 && ran.header[24] === 0, 'Try it, format 2: unpacked and sent as format 1 (' + r + ')');
+  const bad = app.slice();
+  bad[32 + 2] = 9;                          // an offset before the start
+  files['https://x/PACKED.APP'] = bad;
+  const cat2 = { ...cat, files: [entry('PACKED/PACKED.APP', 'https://x/PACKED.APP')] };
+  const u2 = launcher();
+  const r2 = await C.tryIt(cat2, { link: u2.link, fetch: fetcher }).then(() => true, e => e.message);
+  check(r2 !== true && !u2.ran() && !u2.sent.some(m => m[5] === 2), 'a broken LZ4 block: refused, nothing sent (' + r2 + ')');
 }
 
 // the browser: no Web MIDI, SysEx refused, or not a secure page: the one message

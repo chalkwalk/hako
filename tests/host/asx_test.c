@@ -62,9 +62,9 @@ static int install_test(const unsigned char *file, long nfile, const unsigned ch
     long start, end;
     unsigned what = ASX_NONE, cmd = 0, msgs = 0;
     static const char *const bad[] = { "APP.BIN", "ELZ_1.BIN", "X.BIN", "../X.APP", "TOOLONGNAME.APP", "synth.app",
-                                       ".APP", "SYNTH/.SND", "SYNTH/A/B/C.SND", "SYNTH/SIXTEENCHARSNAME.SND", 0 };
+                                       ".APP", "SYNTH/.SND", "SYNTH/A//C.SND", "SYNTH/SIXTEENCHARSNAME.SND", 0 };
     static const char *const good[] = { "SYNTH.APP", "A_1-2.APP", "SYNTH/DATA.BIN", "SYNTH/SOUNDS/PIANO.SND",
-                                        "SYNTH/FIFTEENCHARSNAM.SND", 0 };
+                                        "SYNTH/FIFTEENCHARSNAM.SND", "SHUTTLE/DATA/PATCH/DE000001.CFG", 0 };
     unsigned i;
     for (i = 0; bad[i]; i++)
         if (asx_path_ok(bad[i]))

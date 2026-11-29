@@ -43,10 +43,11 @@ def message(cmd, payload=b""):
 
 def install_path(src, as_name=None):
     """Where an install goes on the unit: NAME.APP into its own folder NAME/, or a file inside
-    an app's folder, FOLDER/FILE or FOLDER/SUB/FILE (an app's own data: SYNTH/SOUNDS/PIANO.SND)."""
+    an app's folder, FOLDER/FILE or FOLDER/SUB/.../FILE, 32 bytes at most (an app's own data:
+    SYNTH/SOUNDS/PIANO.SND)."""
     name = (as_name or os.path.basename(src)).upper()
     # folders 8.3 (the launcher lists the disk by short names); a file's name up to 15
-    if not re.fullmatch(r"([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(/[A-Z0-9_-]{1,8})?/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})", name) \
+    if not re.fullmatch(r"([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(/[A-Z0-9_-]{1,8})*/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})", name) \
             or len(name) > 32:
         raise SystemExit("install as NAME.APP, or FOLDER/FILE inside an app's folder (A-Z 0-9 _ -): give --as")
     return name

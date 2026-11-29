@@ -55,7 +55,7 @@ h2 { font-size: 16px; margin: 28px 0 8px; }
 <script>
 const HEAD = [0xF0, 0x7D, 0x45, 0x4C, 0x5A], PING = 1, BEGIN = 2, DATA = 3, RUN = 4, MENU = 5, FILE = 6, WRITE = 7;
 // as the launcher's asx_path_ok (sdk/appsysex.h, launcher 7) and `hako install`
-const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})?\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
+const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})*\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
 const pathOk = p => p.length <= 32 && PATH_OK.test(p);   // 32: the FILE message's field
 
 function crc32(data) {

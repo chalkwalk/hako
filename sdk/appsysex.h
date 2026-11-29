@@ -22,7 +22,8 @@
  *             then the unit leaves USB as the app starts; or, if it can't be started, a NAK
  *             after the ACK with the launcher's reason (the computer may have no hands there)
  *
- * FILE paths: NAME.APP (into NAME/), or FOLDER[/SUB]/FILE.EXT in an app's folder (asx_path_ok);
+ * FILE paths: NAME.APP (into NAME/), or FOLDER[/SUB/...]/FILE.EXT in an app's folder, any depth within
+ * the 32 bytes (asx_path_ok; launcher 7 took at most FOLDER/SUB/);
  * APP.BIN (the launcher itself) is not one. A file comes into the app area (RAM), like an app.
  *
  * seq is 14 bits, low 7 first; DATA n is bytes 512 n.. of the block, in order: the unit
@@ -147,13 +148,14 @@ static int asx_path_ok(const char *p)
     const char *q = p;
     if (asx_word(&q, 8) && !strcmp(q, ".APP"))
         return 1;                           /* NAME.APP */
-    for (;;) {                              /* FOLDER/[SUB/]FILE.EXT */
+    if (strlen(p) > 32)                     /* the FILE message's field: the only limit on depth */
+        return 0;
+    for (;;) {                              /* FOLDER/[SUB/...]FILE.EXT */
         q = p;
         if (!asx_word(&q, 8) || *q != '/')
             break;
         p = q + 1;
-        if (++dirs > 2)
-            return 0;
+        dirs++;
     }
     if (!dirs || !asx_word(&p, 15) || *p++ != '.')
         return 0;
@@ -170,7 +172,7 @@ static unsigned asx_message(struct asx *a, const uint8_t *m, unsigned n)
         return ASX_NONE;
     switch (m[0]) {
     case ASX_PING:
-        asx_reply(a, ASX_R_HELLO, 0, 0, "launcher 8");     /* 2: OPEN; 3: OPEN (BACK); 4: a USB stick; 5: apps in folders; 6: long names; 7: any file in an app's folder; 8: FREE */
+        asx_reply(a, ASX_R_HELLO, 0, 0, "launcher 8");     /* 2: OPEN; 3: OPEN (BACK); 4: a USB stick; 5: apps in folders; 6: long names; 7: any file in an app's folder; 8: FREE, and paths of any depth */
         return ASX_REPLY;
     case ASX_FREE_CMD:                      /* the launcher has the disk: it answers, asx_free() */
         return ASX_FREE;

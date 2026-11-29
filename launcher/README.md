@@ -55,8 +55,9 @@ back on USB. A browser with Web MIDI (Chrome, Edge) can do the same: the site's 
 (`website/static/apps/`) for apps in catalogues, or `tools/web/sendapp.html` served on localhost
 for a file of your own.
 
-`install` writes `NAME.APP` (into its folder, `NAME/NAME.APP`) or `FOLDER[/SUB]/FILE.EXT` inside
-an app's folder (A-Z 0-9 _ -; folders 8 characters, a file's name up to 15), never `APP.BIN` (the
+`install` writes `NAME.APP` (into its folder, `NAME/NAME.APP`) or `FOLDER[/SUB/...]/FILE.EXT` inside
+an app's folder (A-Z 0-9 _ -; folders 8 characters, a file's name up to 15, 32 in all; launcher
+7 took two folders at most), never `APP.BIN` (the
 launcher) or anything loose in the root. `open` does not make the app the power-on default. Neither
 works while the computer has the USB disk mounted (eject it).
 

@@ -16,7 +16,7 @@ const PING = 1, BEGIN = 2, DATA = 3, RUN = 4, MENU = 5, FILE = 6, WRITE = 7, FRE
 const ACK = 0x40, HELLO = 0x41, R_FREE = 0x42, NAK = 0x7F, CHUNK = 512;
 
 // as the launcher's asx_path_ok (sdk/appsysex.h) and `hako install`; 32: the FILE message's field
-const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})?\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
+const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})*\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
 export const pathOk = p => typeof p === 'string' && p.length <= 32 && PATH_OK.test(p);
 
 export function crc32(data) {
@@ -160,8 +160,16 @@ async function sendFile(link, path, data, progress) {
 
 // Install the catalogue's steps (all of them, or those given) on the unit's disk.
 async function installSteps(cat, steps, { link, fetch, log = () => {}, progress = () => {}, reopen }) {
-  const data = await fetchAll(steps, fetch);
+  let data = await fetchAll(steps, fetch);
   const l = await launcher(link, reopen, log);
+  if (version(l.who) < 8) {                 // launcher 7 writes two folders deep at most
+    const deep = steps.filter(f => f.path.split('/').length > 3).map(f => f.path);
+    if (deep.length) {
+      log(`${l.who} writes files two folders deep at most: left out ${deep.join(', ')} (a newer Hako takes them)`);
+      data = data.filter((d, i) => !deep.includes(steps[i].path));
+      steps = steps.filter(f => !deep.includes(f.path));
+    }
+  }
   if (version(l.who) >= 8) {
     const problem = roomProblem({ bytes: steps.reduce((s, f) => s + f.size, 0) }, await freeKB(l.link));
     if (problem) throw new Error(problem);
@@ -184,18 +192,55 @@ export async function install(cat, opts) {
   (opts.log || (() => {}))(`installed ${cat.name}: it is in the launcher's menu as ${cat.folder}`);
 }
 
+// An LZ4 block (lz4.org's block format, as sdk/lz4.h and tools/hako/lz4.py): exactly size bytes, or
+// throws; the same checks as theirs.
+export function lz4Decode(s, size) {
+  const out = new Uint8Array(size);
+  let i = 0, o = 0;
+  const more = n => { for (let b = 255; b === 255; n += b) { if (i >= s.length) throw new Error('lz4: cut off in a length'); b = s[i++]; } return n; };
+  while (i < s.length) {
+    const t = s[i++];
+    const lit = (t >> 4) === 15 ? more(15) : t >> 4;
+    if (lit > s.length - i || o + lit > size) throw new Error('lz4: literals past the end');
+    out.set(s.subarray(i, i + lit), o), i += lit, o += lit;
+    if (i === s.length) break;
+    if (s.length - i < 2) throw new Error('lz4: cut off in an offset');
+    const off = s[i] | s[i + 1] << 8;
+    i += 2;
+    if (off === 0 || off > o) throw new Error('lz4: an offset before the start');
+    const m = ((t & 15) === 15 ? more(15) : t & 15) + 4;
+    if (o + m > size) throw new Error('lz4: a match past the end');
+    for (let k = 0; k < m; k++, o++) out[o] = out[o - off];
+  }
+  if (o !== size) throw new Error('lz4: the block is not the size the header gives');
+  return out;
+}
+
+// An app file as a RAM run takes it: format 1. Format 2 (hako pack --lz4, as apps are kept on the
+// disk) unpacked: the header the same but its format, and +0x18 (the packed length) cleared.
+export function appForRam(app, name = 'the app') {
+  if (app.length < 32 || text(app.subarray(0, 4)) !== 'eapp') throw new Error(`${name}: not an app (hako pack)`);
+  const le = o => (app[o] | app[o + 1] << 8 | app[o + 2] << 16 | app[o + 3] << 24) >>> 0;
+  if (le(4) === 1) return app;
+  if (le(4) !== 2 || 32 + le(24) > app.length) throw new Error(`${name}: an app format this page doesn't know`);
+  const block = lz4Decode(app.subarray(32, 32 + le(24)), le(12));
+  const out = new Uint8Array(32 + block.length);
+  out.set(app.subarray(0, 32)), out.set(block, 32);
+  out[4] = 1, out.fill(0, 24, 28);
+  return out;
+}
+
 // Try it: the app from RAM, the disk untouched; unless the app needs its files there
 // (needs_files), which are installed first.
 export async function tryIt(cat, opts) {
   const log = opts.log || (() => {});
   const steps = plan(cat);
+  const app = appForRam((await fetchAll(steps.slice(0, 1), opts.fetch))[0], cat.app);  // before anything is sent
   let link = opts.link;
   if (cat.needs_files && steps.length > 1) {
     log(`${cat.name} needs its files on the unit's disk: installing them first, the app runs from RAM`);
     link = (await installSteps(cat, steps.slice(1), opts)).link;
   }
-  const [app] = await fetchAll(steps.slice(0, 1), opts.fetch);
-  if (app.length < 32 || text(app.subarray(0, 4)) !== 'eapp') throw new Error(`${cat.app}: not an app (hako pack)`);
   const l = await launcher(link, opts.reopen, log);
   const block = app.subarray(32);
   await exchange(l.link, message(BEGIN, encode7(app.subarray(0, 32))), 0);
