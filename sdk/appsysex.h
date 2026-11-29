@@ -15,6 +15,8 @@
  *   04 RUN    (when all is sent)
  *   05 MENU   to the launcher's menu: ACK (an app using reload.h ACKs, then restarts into it)
  *   06 FILE   enc(path[32], size, crc: 40 bytes)  a file to install instead: then DATA
+ *   0A FILE_LONG  enc(size, crc, path: 8 + 1..128 bytes, no 0)  the same, for any path (launcher 8;
+ *             senders use FILE when the path fits launcher 7's rule, so every launcher takes it)
  *   07 WRITE  (when all is sent): the CRC is checked, the launcher writes the file, ACK
  *   09 FREE   how much room the disk has (launcher 8)   42 <ASCII KB free>, or NAK
  *   08 OPEN   <ASCII NAME.APP>: start that app from the disk, as picked in the menu: ACK,
@@ -22,8 +24,8 @@
  *             then the unit leaves USB as the app starts; or, if it can't be started, a NAK
  *             after the ACK with the launcher's reason (the computer may have no hands there)
  *
- * FILE paths: NAME.APP (into NAME/), or FOLDER[/SUB/...]/FILE.EXT in an app's folder, any depth within
- * the 32 bytes (asx_path_ok; launcher 7 took at most FOLDER/SUB/);
+ * FILE paths: NAME.APP (into NAME/), or FOLDER[/SUB/...]/FILE.EXT in an app's folder, any depth,
+ * ASX_PATH_MAX bytes at most (asx_path_ok; launcher 7 took FOLDER/SUB/ at most, in 32 bytes);
  * APP.BIN (the launcher itself) is not one. A file comes into the app area (RAM), like an app.
  *
  * seq is 14 bits, low 7 first; DATA n is bytes 512 n.. of the block, in order: the unit
@@ -34,11 +36,12 @@
 #include <string.h>
 
 #define ASX_CHUNK       512
+#define ASX_PATH_MAX    128             /* FILE_LONG's path; FILE's field holds 32 */
 #ifndef ASX_MEM
 #define ASX_MEM(a)      ((uint8_t *)(uintptr_t)(a))   /* the host test maps addresses to a buffer */
 #endif
 
-enum { ASX_PING = 1, ASX_BEGIN, ASX_DATA, ASX_RUN, ASX_MENU, ASX_FILE, ASX_WRITE, ASX_OPEN, ASX_FREE_CMD };
+enum { ASX_PING = 1, ASX_BEGIN, ASX_DATA, ASX_RUN, ASX_MENU, ASX_FILE, ASX_WRITE, ASX_OPEN, ASX_FREE_CMD, ASX_FILE_LONG };
 enum { ASX_R_ACK = 0x40, ASX_R_HELLO = 0x41, ASX_R_FREE = 0x42, ASX_R_NAK = 0x7F };
 enum { ASX_NONE, ASX_REPLY, ASX_START, ASX_SAVE, ASX_RUN_FILE, ASX_FREE };  /* what asx_message() wants done */
 
@@ -50,7 +53,7 @@ struct asx {
     uint32_t next;                          /* the next DATA seq wanted */
     uint32_t got;                           /* bytes of the block received */
     unsigned file;                          /* 1: a FILE transfer (to write), 0: an app */
-    char path[33];                          /* FILE: where it goes ("SYNTH/SOUNDS/PIANO.SND") */
+    char path[ASX_PATH_MAX + 1];            /* FILE: where it goes ("SYNTH/SOUNDS/PIANO.SND") */
     uint8_t reply[64];
     unsigned reply_len;
     uint32_t low, high;                     /* where an app may load */
@@ -148,7 +151,7 @@ static int asx_path_ok(const char *p)
     const char *q = p;
     if (asx_word(&q, 8) && !strcmp(q, ".APP"))
         return 1;                           /* NAME.APP */
-    if (strlen(p) > 32)                     /* the FILE message's field: the only limit on depth */
+    if (strlen(p) > ASX_PATH_MAX)           /* the only limit on depth */
         return 0;
     for (;;) {                              /* FOLDER/[SUB/...]FILE.EXT */
         q = p;
@@ -198,16 +201,25 @@ static unsigned asx_message(struct asx *a, const uint8_t *m, unsigned n)
         a->file = 0;
         asx_ack(a, 0);
         return ASX_REPLY;
-    case ASX_FILE: {
-        uint8_t f[40];
-        if (asx_decode(m + 1, n - 1, f, 40) != 40) {
+    case ASX_FILE:
+    case ASX_FILE_LONG: {
+        uint8_t f[8 + ASX_PATH_MAX];
+        int k = asx_decode(m + 1, n - 1, f, sizeof f);
+        if (m[0] == ASX_FILE ? k != 40 : k < 9 || memchr(f + 8, 0, k - 8)) {
             asx_nak(a, 1, "bad FILE message");
             return ASX_REPLY;
         }
-        memcpy(a->path, f, 32);
-        a->path[32] = 0;
-        a->size = asx_le32(f + 32);
-        a->crc = asx_le32(f + 36);
+        if (m[0] == ASX_FILE) {             /* path[32], size, crc */
+            memcpy(a->path, f, 32);
+            a->path[32] = 0;
+            a->size = asx_le32(f + 32);
+            a->crc = asx_le32(f + 36);
+        } else {                            /* size, crc, path */
+            a->size = asx_le32(f);
+            a->crc = asx_le32(f + 4);
+            memcpy(a->path, f + 8, k - 8);
+            a->path[k - 8] = 0;
+        }
         a->addr = a->low;
         if (!asx_path_ok(a->path) || !a->size || a->size > a->high - a->low) {
             a->size = 0;

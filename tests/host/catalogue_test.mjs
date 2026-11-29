@@ -65,6 +65,12 @@ function launcher({ version = 'launcher 8', freeKB = 100000 } = {}) {
         if (!C.pathOk(path) || (deep && version < 'launcher 8')) return reply(0x7F, [9, ...Buffer.from('bad file name or size')]);
         file = { path, size: le(f, 32) }, data = [];
         ack(0);
+      } else if (cmd === 10 && version >= 'launcher 8') {   // FILE_LONG: size, crc, then the path
+        const f = decode7(body);
+        const path = Buffer.from(f.subarray(8)).toString();
+        if (!C.pathOk(path)) return reply(0x7F, [9, ...Buffer.from('bad file name or size')]);
+        file = { path, size: le(f, 0) }, data = [];
+        ack(0);
       } else if (cmd === 2) {                // BEGIN: format 1 only, as sdk/appsysex.h
         const h = decode7(body);
         if (Buffer.from(h.subarray(0, 4)).toString() !== 'eapp' || le(h, 4) !== 1) return reply(0x7F, [1, ...Buffer.from('not an APP.BIN header')]);
@@ -166,6 +172,28 @@ for (const app of ['LONGNAME9.APP', 'synth.app', 'APP.BIN', 'OTHER.APP']) {
   check(r === true && u7.disk.size === 3 && !u7.disk.has('SHUTTLE/DATA/PATCH/DE000001.CFG')
         && said.some(s => s.includes('SHUTTLE/DATA/PATCH/DE000001.CFG') && s.includes('launcher 7')),
         'launcher 7: the deep file left out and named, the rest installed (' + r + '): ' + said.join(' | '));
+}
+
+// a path longer than the old FILE's 32 bytes: FILE_LONG on launcher 8; left out, named, on launcher 7;
+// a path that fits still goes as FILE, which every launcher takes
+{
+  const LONG = 'SHUTTLE/SOUNDS/STRINGS/ENSEMBLE/WARM/SLOW/PIANO_STRINGS1.SND';
+  const long = () => {
+    const c = good();
+    c.files.push(entry(LONG, 'https://x/GM.FNT'));
+    return c;
+  };
+  const u8 = launcher();
+  await C.install(long(), { link: u8.link, fetch: fetcher });
+  check(u8.disk.has(LONG) && u8.disk.size === 4, 'launcher 8: a 60-byte path written: ' + [...u8.disk.keys()].join(' '));
+  check(u8.sent.filter(m => m[5] === 10).length === 1 && u8.sent.filter(m => m[5] === 6).length === 3,
+        'FILE_LONG only for the long path, FILE for the rest');
+  const u7 = launcher({ version: 'launcher 7' });
+  const said = [];
+  const r = await C.install(long(), { link: u7.link, fetch: fetcher, log: s => said.push(s) }).then(() => true, e => e.message);
+  check(r === true && u7.disk.size === 3 && said.some(s => s.includes(LONG)), 'launcher 7: the long path left out, named (' + r + ')');
+  check(C.pathOk('SYNTH/' + 'AAAAAAAA/'.repeat(13) + 'X.SND') && !C.pathOk('SYNTH/' + 'AAAAAAAA/'.repeat(13) + 'XY.SND'),
+        'pathOk: 128 bytes at most');
 }
 
 // Try it: from RAM; a catalogue that needs its files has them installed first

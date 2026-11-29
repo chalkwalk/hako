@@ -24,6 +24,8 @@ import zlib
 
 HEAD = bytes([0xF0, 0x7D, 0x45, 0x4C, 0x5A])
 PING, BEGIN, DATA, RUN, MENU, FILE, WRITE, OPEN = 1, 2, 3, 4, 5, 6, 7, 8
+FILE_LONG = 10                  # launcher 8: any path up to PATH_MAX; FILE when launcher 7's rule fits
+PATH_MAX = 128
 ACK, HELLO, NAK = 0x40, 0x41, 0x7F
 CHUNK = 512
 
@@ -43,12 +45,12 @@ def message(cmd, payload=b""):
 
 def install_path(src, as_name=None):
     """Where an install goes on the unit: NAME.APP into its own folder NAME/, or a file inside
-    an app's folder, FOLDER/FILE or FOLDER/SUB/.../FILE, 32 bytes at most (an app's own data:
-    SYNTH/SOUNDS/PIANO.SND)."""
+    an app's folder, FOLDER/FILE or FOLDER/SUB/.../FILE, PATH_MAX bytes at most (an app's own
+    data: SYNTH/SOUNDS/PIANO.SND)."""
     name = (as_name or os.path.basename(src)).upper()
     # folders 8.3 (the launcher lists the disk by short names); a file's name up to 15
     if not re.fullmatch(r"([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(/[A-Z0-9_-]{1,8})*/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})", name) \
-            or len(name) > 32:
+            or len(name) > PATH_MAX:
         raise SystemExit("install as NAME.APP, or FOLDER/FILE inside an app's folder (A-Z 0-9 _ -): give --as")
     return name
 
@@ -62,8 +64,11 @@ def messages(data, path=None):
         yield message(BEGIN, encode7(data[:32])), 0
         block = data[32:]
     else:
-        info = path.encode().ljust(32, b"\0") + struct.pack("<II", len(data), zlib.crc32(data) & 0xFFFFFFFF)
-        yield message(FILE, encode7(info)), 0
+        sums = struct.pack("<II", len(data), zlib.crc32(data) & 0xFFFFFFFF)
+        if len(path) <= 32 and path.count("/") <= 2:        # launcher 7's rule: every launcher takes FILE
+            yield message(FILE, encode7(path.encode().ljust(32, b"\0") + sums)), 0
+        else:
+            yield message(FILE_LONG, encode7(sums + path.encode())), 0
         block = data
     for seq, off in enumerate(range(0, len(block), CHUNK)):
         yield message(DATA, bytes([seq & 0x7F, seq >> 7 & 0x7F]) + encode7(block[off:off + CHUNK])), seq

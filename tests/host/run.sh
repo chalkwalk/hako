@@ -99,6 +99,10 @@ PY
     printf 'some sounds\n' > "$out/PIANO.SND"
     python3 -I tools/bin/hako install --dump "$out/file.syx" "$out/PIANO.SND" --as SYNTH/SOUNDS/PIANO.SND >/dev/null 2>&1 &&
         "$out/asx_test" "$out/PIANO.SND" "$out/file.syx" SYNTH/SOUNDS/PIANO.SND || no "asx_test: install"
+    # a path longer than the old FILE's 32 bytes: FILE_LONG (launcher 8)
+    long=SYNTH/SOUNDS/STRINGS/ENSEMBLE/WARM/SLOW/PIANO_STRINGS1.SND
+    python3 -I tools/bin/hako install --dump "$out/long.syx" "$out/PIANO.SND" --as $long >/dev/null 2>&1 &&
+        "$out/asx_test" "$out/PIANO.SND" "$out/long.syx" $long || no "asx_test: install, a long path"
 fi
 
 # the soft restart's vector table (rescue.h), disassembled by binutils for tic6x

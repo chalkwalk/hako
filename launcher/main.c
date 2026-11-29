@@ -535,7 +535,7 @@ static void free_space(void)
 static void install(void)
 {
     static FATFS fs;
-    static char path[40];
+    static char path[4 + ASX_PATH_MAX];    /* "1:/" and the path */
     FIL f;
     UINT w;
     FRESULT r;

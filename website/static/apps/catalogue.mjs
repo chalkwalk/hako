@@ -12,12 +12,14 @@
 export const NEEDS = "needs Chrome or Edge, over https, with the unit's launcher menu showing";
 
 const HEAD = [0xF0, 0x7D, 0x45, 0x4C, 0x5A];
-const PING = 1, BEGIN = 2, DATA = 3, RUN = 4, MENU = 5, FILE = 6, WRITE = 7, FREE = 9;
+const PING = 1, BEGIN = 2, DATA = 3, RUN = 4, MENU = 5, FILE = 6, WRITE = 7, FREE = 9, FILE_LONG = 10;
 const ACK = 0x40, HELLO = 0x41, R_FREE = 0x42, NAK = 0x7F, CHUNK = 512;
 
-// as the launcher's asx_path_ok (sdk/appsysex.h) and `hako install`; 32: the FILE message's field
+// as the launcher's asx_path_ok (sdk/appsysex.h) and `hako install`; 128: ASX_PATH_MAX (FILE_LONG)
 const PATH_OK = /^([A-Z0-9_-]{1,8}\.APP|[A-Z0-9_-]{1,8}(\/[A-Z0-9_-]{1,8})*\/[A-Z0-9_-]{1,15}\.[A-Z0-9_-]{1,3})$/;
-export const pathOk = p => typeof p === 'string' && p.length <= 32 && PATH_OK.test(p);
+export const pathOk = p => typeof p === 'string' && p.length <= 128 && PATH_OK.test(p);
+// launcher 7's rule, which FILE carries (path[32]); a longer or deeper path goes as FILE_LONG (launcher 8)
+export const fitsFile = p => p.length <= 32 && p.split('/').length <= 3;
 
 export function crc32(data) {
   let c, crc = 0xFFFFFFFF;
@@ -146,11 +148,13 @@ async function freeKB(link) {
 }
 
 async function sendFile(link, path, data, progress) {
-  const info = new Uint8Array(40);
-  info.set(new TextEncoder().encode(path));
-  info.set(le32(data.length), 32);
-  info.set(le32(crc32(data)), 36);
-  await exchange(link, message(FILE, encode7(info)), 0);
+  const p = new TextEncoder().encode(path), sums = [...le32(data.length), ...le32(crc32(data))];
+  if (fitsFile(path)) {
+    const info = new Uint8Array(40);
+    info.set(p), info.set(sums, 32);
+    await exchange(link, message(FILE, encode7(info)), 0);
+  } else
+    await exchange(link, message(FILE_LONG, encode7(Uint8Array.from([...sums, ...p]))), 0);
   for (let seq = 0, off = 0; off < data.length; seq++, off += CHUNK) {
     await exchange(link, message(DATA, [seq & 0x7F, seq >> 7 & 0x7F, ...encode7(data.subarray(off, off + CHUNK))]), seq);
     progress(off + CHUNK);
@@ -162,10 +166,10 @@ async function sendFile(link, path, data, progress) {
 async function installSteps(cat, steps, { link, fetch, log = () => {}, progress = () => {}, reopen }) {
   let data = await fetchAll(steps, fetch);
   const l = await launcher(link, reopen, log);
-  if (version(l.who) < 8) {                 // launcher 7 writes two folders deep at most
-    const deep = steps.filter(f => f.path.split('/').length > 3).map(f => f.path);
+  if (version(l.who) < 8) {                 // launcher 7: two folders deep at most, in 32 bytes
+    const deep = steps.filter(f => !fitsFile(f.path)).map(f => f.path);
     if (deep.length) {
-      log(`${l.who} writes files two folders deep at most: left out ${deep.join(', ')} (a newer Hako takes them)`);
+      log(`${l.who} writes files two folders deep and 32 bytes long at most: left out ${deep.join(', ')} (a newer Hako takes them)`);
       data = data.filter((d, i) => !deep.includes(steps[i].path));
       steps = steps.filter(f => !deep.includes(f.path));
     }
