@@ -77,6 +77,10 @@ if has ffdisk_test.c && build ffdisk_test $here/ffdisk_test.c $FF; then
         mtype -i "$out/part.img" ::HELLO.TXT | grep -qx 'hello from FatFs' && below_ok "$out/flash.img" &&
         echo "PASS: FatFs files seen by mtools, fsck clean" || no "FatFs: fsck, the long name or HELLO.TXT"
 fi
+# an install's side on the disk (asxdisk.h): folders made, a write the disk can't hold removed, FREE's sums
+if has asxdisk_test.c && build asxdisk_test $here/asxdisk_test.c $FF; then
+    "$out/asxdisk_test" "$out/flash.img" || no asxdisk_test
+fi
 
 # the background writer (flashbg.h) under FatFs, on a busy chip; the disk still clean after
 if has flashbg_test.c && build flashbg_test $here/flashbg_test.c $FF; then

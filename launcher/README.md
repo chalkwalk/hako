@@ -64,8 +64,10 @@ works while the computer has the USB disk mounted (eject it).
 The protocol is in [`sdk/appsysex.h`](../sdk/appsysex.h): a header message, 512-byte chunks each
 acknowledged, then RUN, which checks the CRC first. A refused transfer says why on the unit and
 to the computer ("CRC mismatch", "bad address, size or entry", ...). From launcher 8, FREE asks
-how much room the disk has, in KB, so the Apps page can refuse a set of files that won't fit
-before it writes any.
+how much room the disk has (KB free and the cluster size) and, given a path, what that file takes
+now, so the Apps page can refuse a set of files that won't fit before it writes any, counting the
+files an update replaces. A file the disk can't hold is removed, not left cut short; the Apps page
+sends the app last, so an install that stops half way puts no app in the menu.
 
 ## How it works
 

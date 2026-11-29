@@ -48,6 +48,7 @@ static unsigned usbh_host_role;             /* 1: the port is the host's (usbhos
 #include "ffdisk.h"
 #include "launch.h"
 #include "appsysex.h"
+#include "asxdisk.h"                       /* an install's side on the disk */
 #include "lz4.h"
 #include "audio_dma.h"                     /* an app's audio DMA forgotten at start */
 
@@ -513,60 +514,35 @@ static void run(const char *name)
     ((void (*)(void))entry)();
 }
 
-/* FREE over SysEx: the internal disk's free space in KB, so a page can say a set of files won't
- * fit before it sends one (launcher 8). Sectors are 512 bytes (FF_MAX_SS). */
+/* FREE over SysEx: the internal disk's free space and cluster, and what a file asked about takes
+ * now, so a page can say a set of files won't fit before it sends one (launcher 8; asxdisk.h). */
 static void free_space(void)
 {
     static FATFS fs;
-    FATFS *f;
-    DWORD clusters;
+    uint32_t kb, cluster;
     if (msc.mounted) {                      /* the computer caches the FAT */
         asx_nak(&asx, 11, "eject the USB disk first");
         return;
     }
-    if (f_mount(&fs, "1:", 1) != FR_OK || f_getfree("1:", &clusters, &f) != FR_OK)
+    if (f_mount(&fs, "1:", 1) != FR_OK || asxd_free(&kb, &cluster) != FR_OK)
         asx_nak(&asx, 12, "the disk can't be read");
     else
-        asx_free(&asx, (uint32_t)clusters * f->csize / 2);
+        asx_free(&asx, kb, cluster, asx.path[0] ? (int32_t)asxd_taken(asx.path) : -1);
     f_unmount("1:");
 }
 
-/* A file that came over SysEx (asx.path, asx.size bytes at asx.addr) onto the disk. */
+/* A file that came over SysEx (asx.path, asx.size bytes at asx.addr) onto the disk; never left
+ * there cut short (asxd_put). */
 static void install(void)
 {
     static FATFS fs;
-    static char path[4 + ASX_PATH_MAX];    /* "1:/" and the path */
-    FIL f;
-    UINT w;
     FRESULT r;
     if (msc.mounted) {                      /* the computer caches the FAT */
         asx_nak(&asx, 11, "eject the USB disk first");
         return;
     }
     f_mount(&fs, "1:", 1);
-    strcpy(path, "1:/");
-    if (strchr(asx.path, '/')) {            /* a file in an app's folder: its folders made as needed */
-        char *s;
-        strcat(path, asx.path);
-        for (s = strchr(path + 3, '/'); s; s = strchr(s + 1, '/')) {
-            *s = 0;
-            f_mkdir(path);                  /* FR_EXIST if it is there */
-            *s = '/';
-        }
-    } else {                                /* NAME.APP into its own folder, NAME/ */
-        strncat(path, asx.path, strcspn(asx.path, "."));
-        f_mkdir(path);
-        strcat(path, "/");
-        strcat(path, asx.path);
-    }
-    r = f_open(&f, path, FA_CREATE_ALWAYS | FA_WRITE);
-    if (r == FR_OK) {
-        r = f_write(&f, (const void *)asx.addr, asx.size, &w);
-        if (r == FR_OK && w != asx.size)
-            r = FR_DENIED;                  /* the disk is full */
-        if (f_close(&f) != FR_OK && r == FR_OK)
-            r = FR_DISK_ERR;
-    }
+    r = asxd_put(asx.path, (const void *)asx.addr, asx.size);
     f_unmount("1:");
     if (r != FR_OK) {
         asx_nak(&asx, 12, r == FR_DENIED ? "disk full" : "write failed");

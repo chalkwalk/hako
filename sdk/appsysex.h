@@ -18,7 +18,8 @@
  *   0A FILE_LONG  enc(size, crc, path: 8 + 1..128 bytes, no 0)  the same, for any path (launcher 8;
  *             senders use FILE when the path fits launcher 7's rule, so every launcher takes it)
  *   07 WRITE  (when all is sent): the CRC is checked, the launcher writes the file, ACK
- *   09 FREE   how much room the disk has (launcher 8)   42 <ASCII KB free>, or NAK
+ *   09 FREE [path]  how much room the disk has (launcher 8): 42 <KB free> <cluster bytes>, and with
+ *             a path (raw ASCII, as on the disk) <bytes that file takes now>, decimal ASCII; or NAK
  *   08 OPEN   <ASCII NAME.APP>: start that app from the disk, as picked in the menu: ACK,
  *             ("(BACK)": back to the app left as it was, sdk/resume.h; the same answers)
  *             then the unit leaves USB as the app starts; or, if it can't be started, a NAK
@@ -114,15 +115,22 @@ static void asx_nak(struct asx *a, uint8_t code, const char *why)
     asx_reply(a, ASX_R_NAK, &code, 1, why);
 }
 
-/* The answer to FREE: the disk's free space in KB, as decimal ASCII. */
-static void asx_free(struct asx *a, uint32_t kb)
+/* The answer to FREE: the free space in KB and the cluster in bytes (a page rounds each file up
+ * to it), and when a path was asked about, the bytes that file takes now (taken >= 0), which
+ * writing it again gives back. Decimal ASCII, a space between. */
+static void asx_free(struct asx *a, uint32_t kb, uint32_t cluster, int32_t taken)
 {
-    char d[12];
-    unsigned n = sizeof d - 1;
+    char d[36];
+    unsigned n = sizeof d - 1, i;
+    uint32_t v[3] = { (uint32_t)taken, cluster, kb };
     d[n] = 0;
-    do
-        d[--n] = (char)('0' + kb % 10);
-    while (kb /= 10);
+    for (i = taken < 0; i < 3; i++) {       /* from the last number back */
+        do
+            d[--n] = (char)('0' + v[i] % 10);
+        while (v[i] /= 10);
+        if (i < 2)
+            d[--n] = ' ';
+    }
     asx_reply(a, ASX_R_FREE, 0, 0, d + n);
 }
 
@@ -178,6 +186,17 @@ static unsigned asx_message(struct asx *a, const uint8_t *m, unsigned n)
         asx_reply(a, ASX_R_HELLO, 0, 0, "launcher 8");     /* 2: OPEN; 3: OPEN (BACK); 4: a USB stick; 5: apps in folders; 6: long names; 7: any file in an app's folder; 8: FREE, and paths of any depth */
         return ASX_REPLY;
     case ASX_FREE_CMD:                      /* the launcher has the disk: it answers, asx_free() */
+        if (n - 1 > ASX_PATH_MAX) {
+            asx_nak(a, 9, "bad file name or size");
+            return ASX_REPLY;
+        }
+        memcpy(a->path, m + 1, n - 1);      /* a path asked about, or none */
+        a->path[n - 1] = 0;
+        if (n > 1 && !asx_path_ok(a->path)) {
+            a->path[0] = 0;
+            asx_nak(a, 9, "bad file name or size");
+            return ASX_REPLY;
+        }
         return ASX_FREE;
     case ASX_MENU:                          /* here already */
         asx_ack(a, 0);

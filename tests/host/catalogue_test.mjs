@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: MIT
 // The Apps page's logic (website/static/apps/catalogue.mjs) under node, against a launcher made
-// here that speaks sdk/appsysex.h: a catalogue's install list (the app first), paths the launcher
+// here that speaks sdk/appsysex.h: a catalogue's install list (the app last), paths the launcher
 // would refuse caught before anything is sent, the free space checked, a sha256 that differs
 // stopping the install, and the message for a browser that can't reach the unit.
 //
@@ -46,8 +46,9 @@ function decode7(d) {
   }
   return new Uint8Array(out);
 }
-function launcher({ version = 'launcher 8', freeKB = 100000 } = {}) {
-  const disk = new Map(), sent = [];
+function launcher({ version = 'launcher 8', freeKB = 100000, cluster = 1024, had = [], failOn = null } = {}) {
+  const disk = new Map(had), sent = [];
+  const taken = p => disk.has(p) ? Math.ceil(disk.get(p).length / cluster) * cluster : 0;
   let file = null, data = [], ran = null, queue = [];
   const reply = (cmd, payload = []) => queue.push([cmd, ...payload]);
   const ack = seq => reply(0x40, [seq & 0x7F, seq >> 7 & 0x7F]);
@@ -57,7 +58,10 @@ function launcher({ version = 'launcher 8', freeKB = 100000 } = {}) {
       sent.push(m);
       const cmd = m[5], body = m.slice(6, -1);
       if (cmd === 1) reply(0x41, [...Buffer.from(version)]);
-      else if (cmd === 9 && version >= 'launcher 8') reply(0x42, [...Buffer.from(String(freeKB))]);
+      else if (cmd === 9 && version >= 'launcher 8') {    // FREE [path]: KB free, the cluster, what path takes
+        const path = Buffer.from(body).toString();
+        reply(0x42, [...Buffer.from(`${freeKB} ${cluster}` + (path ? ` ${taken(path)}` : ''))]);
+      }
       else if (cmd === 6) {
         const f = decode7(body);
         const path = Buffer.from(f.subarray(0, 32)).toString().replace(/\0.*$/, '');
@@ -79,6 +83,7 @@ function launcher({ version = 'launcher 8', freeKB = 100000 } = {}) {
       else if (cmd === 3) { data.push(...decode7(body.slice(2))); ack(body[0] | body[1] << 7); }
       else if (cmd === 7) {
         const p = file.path.includes('/') ? file.path : file.path.replace('.APP', '') + '/' + file.path;
+        if (p === failOn) return reply(0x7F, [12, ...Buffer.from('disk full')]);   // (asxdisk.h leaves nothing)
         disk.set(p, new Uint8Array(data));
         ack(0);
       } else if (cmd === 4) { ran = { header: ran, block: new Uint8Array(data) }; ack(0); }
@@ -91,11 +96,12 @@ function launcher({ version = 'launcher 8', freeKB = 100000 } = {}) {
 
 const cases = JSON.parse(process.argv[2] || '[]');
 
-// the install list: the app first, as the launcher's NAME.APP; then the files in order
+// the install list: the files in order, then the app last, as the launcher's NAME.APP (an install
+// cut short leaves no app in the menu without its files)
 const p = C.plan(good());
-check(p.map(s => s.path).join(' ') === 'SHUTTLE.APP SHUTTLE/MODULES/ACID.MOD SHUTTLE/GM.FNT',
-      'the install list, the app first: ' + p.map(s => s.path).join(' '));
-check(p[0].url === 'https://x/SHUTTLE.APP' && p[0].size === 1500, 'the app keeps its url and size');
+check(p.map(s => s.path).join(' ') === 'SHUTTLE/MODULES/ACID.MOD SHUTTLE/GM.FNT SHUTTLE.APP',
+      'the install list, the app last: ' + p.map(s => s.path).join(' '));
+check(p[2].url === 'https://x/SHUTTLE.APP' && p[2].size === 1500, 'the app keeps its url and size');
 
 // every path the launcher refuses, refused here before anything is sent (tests/host/paths.c)
 check(cases.length >= 20, 'the launcher\'s path cases read: ' + cases.length);
@@ -121,13 +127,32 @@ for (const app of ['LONGNAME9.APP', 'synth.app', 'APP.BIN', 'OTHER.APP']) {
   check((await throwsWith(() => C.plan(cat), 'OTHER/X.MOD')) === true, 'a file outside the app\'s folder refused');
 }
 
-// the free space: refused before a byte is written, saying how much
+// the free space: refused before a byte is written, saying how much; each file in whole clusters
+// (700, 1500 and 1100 bytes in 1 KB clusters: 5 KB)
 {
   const u = launcher({ freeKB: 2 });
   const r = await throwsWith(() => C.install(good(), { link: u.link, fetch: fetcher }),
-                             'not enough room on the unit\'s disk: 2 KB free, 4 KB needed');
+                             'not enough room on the unit\'s disk: 2 KB free, 5 KB needed');
   check(r === true && u.disk.size === 0 && !u.sent.some(m => m[5] === 6), 'too little room: refused, nothing written (' + r + ')');
   check(C.roomProblem(good(), 4) === null, 'room enough: no problem');
+  const u4 = launcher({ freeKB: 10, cluster: 4096 });     // 3300 bytes, but three 4 KB clusters
+  const r4 = await throwsWith(() => C.install(good(), { link: u4.link, fetch: fetcher }), '10 KB free, 12 KB needed');
+  check(r4 === true && u4.disk.size === 0, 'whole clusters counted (' + r4 + ')');
+}
+
+// installing again: the files it replaces give their room back, so a full disk still takes the update
+{
+  const had = good().files.map(f => [f.path, files[f.url]]);
+  const u = launcher({ freeKB: 1, had });
+  const r = await C.install(good(), { link: u.link, fetch: fetcher }).then(() => true, e => e.message);
+  check(r === true && u.sent.filter(m => m[5] === 7).length === 3, 'a reinstall on a full disk: the replaced files counted (' + r + ')');
+}
+
+// a write that fails half way: the install stops, and the app (sent last) is not there to start
+{
+  const u = launcher({ failOn: 'SHUTTLE/GM.FNT' });
+  const r = await throwsWith(() => C.install(good(), { link: u.link, fetch: fetcher }), 'disk full');
+  check(r === true && !u.disk.has('SHUTTLE/SHUTTLE.APP'), 'a failed write: no app left in the menu (' + r + '): ' + [...u.disk.keys()]);
 }
 
 // a sha256 that differs: the install stops, nothing written

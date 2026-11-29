@@ -116,7 +116,7 @@ static void open_test(void)
 static void free_test(void)
 {
     static struct asx a;
-    unsigned char m[16];
+    unsigned char m[64];
     unsigned what, n;
     asx_init(&a, LOW, HIGH);
     n = (unsigned)sprintf((char *)m, "\xF0\x7D\x45\x4C\x5A\x01\xF7");
@@ -126,9 +126,22 @@ static void free_test(void)
     feed(&a, m, n, 0, &what);
     if (what != ASX_FREE)
         fail("FREE: not asked of the launcher");
-    asx_free(&a, 61440);
-    if (a.reply[5] != ASX_R_FREE || memcmp(a.reply + 6, "61440\xF7", 6) || a.reply_len != 12)
-        fail("FREE: the answer is not 42 \"61440\"");
+    if (a.path[0])
+        fail("FREE with no path: a path kept");
+    asx_free(&a, 61440, 1024, -1);
+    if (a.reply[5] != ASX_R_FREE || memcmp(a.reply + 6, "61440 1024\xF7", 11) || a.reply_len != 17)
+        fail("FREE: the answer is not 42 \"61440 1024\"");
+    /* FREE with a path: what that file takes now as well (it is given back when written again) */
+    n = (unsigned)sprintf((char *)m, "\xF0\x7D\x45\x4C\x5A\x09SYNTH/SYNTH.APP\xF7");
+    feed(&a, m, n, 0, &what);
+    if (what != ASX_FREE || strcmp(a.path, "SYNTH/SYNTH.APP"))
+        fail("FREE with a path: not asked, or the path not kept");
+    asx_free(&a, 61440, 1024, 2048);
+    if (memcmp(a.reply + 6, "61440 1024 2048\xF7", 16))
+        fail("FREE with a path: the answer is not \"61440 1024 2048\"");
+    n = (unsigned)sprintf((char *)m, "\xF0\x7D\x45\x4C\x5A\x09../X.APP\xF7");
+    if (feed(&a, m, n, 0, &what) != ASX_R_NAK || what == ASX_FREE)
+        fail("FREE with a bad path: not refused");
 }
 
 int main(int argc, char **argv)

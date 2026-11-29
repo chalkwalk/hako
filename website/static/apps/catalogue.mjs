@@ -47,8 +47,9 @@ const le32 = v => [v & 255, v >>> 8 & 255, v >>> 16 & 255, v >>> 24 & 255];
 export const message = (cmd, payload = []) => [...HEAD, cmd, ...payload, 0xF7];
 const text = r => String.fromCharCode(...r);
 
-// The install list: the app first (as the launcher's NAME.APP, which it puts in NAME/), then the
-// other files in the catalogue's order. Throws, naming the path, on anything the launcher would
+// The install list: the files in the catalogue's order, then the app last (as the launcher's
+// NAME.APP, which it puts in NAME/), so an install cut short leaves no app in the menu without its
+// files. Throws, naming the path, on anything the launcher would
 // refuse, so nothing is sent for a catalogue that can't be installed whole.
 export function plan(cat) {
   const folder = cat.folder;
@@ -60,7 +61,7 @@ export function plan(cat) {
   for (const f of rest)
     if (!pathOk(f.path) || !f.path.startsWith(folder + '/'))
       throw new Error(`${f.path}: not a path the launcher takes in ${folder}/`);
-  return [{ ...app, path: cat.app }, ...rest];
+  return [...rest, { ...app, path: cat.app }];
 }
 
 const bytesOf = cat => cat.bytes ?? cat.files.reduce((s, f) => s + f.size, 0);
@@ -139,12 +140,24 @@ export async function launcher(link, reopen, log = () => {}) {
 
 const version = who => parseInt((who.match(/launcher (\d+)/) || [])[1] || '0', 10);
 
-async function freeKB(link) {
-  link.send(message(FREE));
+// FREE [path]: [KB free, the cluster in bytes, the bytes path takes now]
+async function free(link, path = '') {
+  link.send(message(FREE, [...new TextEncoder().encode(path)]));
   const r = await link.reply(3000);
   if (r && r[0] === NAK) throw new Error('the launcher refused: ' + text(r.slice(2)));
   if (!r || r[0] !== R_FREE) throw new Error('no answer to the free space question');
-  return parseInt(text(r.slice(1)), 10);
+  return text(r.slice(1)).split(' ').map(v => parseInt(v, 10));
+}
+
+const onDisk = path => path.includes('/') ? path : path.replace(/\.APP$/, '') + '/' + path;
+
+// The bytes the steps need on the disk: each file in whole clusters, less what the files they
+// replace take now (given back as each is written again).
+async function needed(link, steps, cluster) {
+  let need = 0;
+  for (const f of steps)
+    need += Math.ceil(f.size / cluster) * cluster - ((await free(link, onDisk(f.path)))[2] || 0);
+  return Math.max(0, need);
 }
 
 async function sendFile(link, path, data, progress) {
@@ -175,7 +188,8 @@ async function installSteps(cat, steps, { link, fetch, log = () => {}, progress 
     }
   }
   if (version(l.who) >= 8) {
-    const problem = roomProblem({ bytes: steps.reduce((s, f) => s + f.size, 0) }, await freeKB(l.link));
+    const [kb, cluster = 512] = await free(l.link);     // (512: an early launcher 8 gave KB alone)
+    const problem = roomProblem({ bytes: await needed(l.link, steps, cluster) }, kb);
     if (problem) throw new Error(problem);
   } else
     log(`${l.who} can't say how much room the disk has; installing anyway (a newer Hako can)`);
@@ -189,7 +203,7 @@ async function installSteps(cat, steps, { link, fetch, log = () => {}, progress 
   return l;
 }
 
-// Install: the app as FOLDER/FOLDER.APP, then every file, each checked.
+// Install: every file, each checked, then the app as FOLDER/FOLDER.APP.
 export async function install(cat, opts) {
   const steps = plan(cat);
   await installSteps(cat, steps, opts);
@@ -239,11 +253,11 @@ export function appForRam(app, name = 'the app') {
 export async function tryIt(cat, opts) {
   const log = opts.log || (() => {});
   const steps = plan(cat);
-  const app = appForRam((await fetchAll(steps.slice(0, 1), opts.fetch))[0], cat.app);  // before anything is sent
+  const app = appForRam((await fetchAll(steps.slice(-1), opts.fetch))[0], cat.app);  // before anything is sent
   let link = opts.link;
   if (cat.needs_files && steps.length > 1) {
     log(`${cat.name} needs its files on the unit's disk: installing them first, the app runs from RAM`);
-    link = (await installSteps(cat, steps.slice(1), opts)).link;
+    link = (await installSteps(cat, steps.slice(0, -1), opts)).link;
   }
   const l = await launcher(link, opts.reopen, log);
   const block = app.subarray(32);
