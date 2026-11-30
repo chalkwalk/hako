@@ -163,6 +163,50 @@ static void psc1_reset(unsigned module)
     }
 }
 
+/* An app with sound (sdk/audio_hw.h) leaves the codec's side running, which the launcher alone
+ * never touches: I2C0 out of reset, McASP0 and I2C0 on their pins, the codec's reset pin GP8[15] an
+ * output, EDMA events pending. Started after one (Shuttle, then the launcher, then STOCK), the stock
+ * firmware hung at its start, the power button dead; from a power-on it starts (the owner, twice,
+ * 2026-11-29). The registers compared over the lab after a power-on and after Shuttle differed
+ * only in these (and the backlight's duty), so they go back as found after a power-on. */
+#define I2C0_ICMDR      0x01C22024u
+#define I2C0_ICIMR      0x01C22004u
+#define EDMA0_ECR       0x01C01008u
+#define EDMA0_EECR      0x01C01028u
+#define EDMA0_SECR      0x01C01040u
+#define EDMA0_ICR       0x01C01070u
+#define GPIO_DIR89      0x01E260B0u
+#define GPIO_OUT89      0x01E260B4u
+static void audio_as_at_power_on(void)
+{
+    REG32(I2C0_ICMDR) = 0;                  /* held in reset, as stock's set-up expects to find it */
+    REG32(I2C0_ICIMR) = 0;
+    REG32(PINMUX(0)) &= 0xF0000000u;        /* McASP0's pins back to their power-on function */
+    REG32(PINMUX(2)) &= 0x00FFFFFFu;
+    REG32(PINMUX(4)) &= ~0xFF00u;           /* and I2C0's */
+    REG32(GPIO_OUT89) &= ~(1u << 15);       /* GP8[15], the codec's reset: an input again */
+    REG32(GPIO_DIR89) |= 1u << 15;
+    if ((REG32(PSC0_BASE + 0x800) & 0x1F) == 3) {   /* EDMA3 CC0 on: no event left waiting */
+        REG32(EDMA0_EECR) = 0xFFFFFFFFu;
+        REG32(EDMA0_ECR) = 0xFFFFFFFFu;
+        REG32(EDMA0_SECR) = 0xFFFFFFFFu;
+        REG32(EDMA0_ICR) = 0xFFFFFFFFu;
+    }
+}
+
+/* A PSC1 module off (SwRstDisable), as after a power-on: McASP0, which the launcher never uses */
+static void psc1_off(unsigned module)
+{
+    while (REG32(PSC1_BASE + 0x128) & 1)
+        ;
+    REG32(PSC1_BASE + 0xA00 + 4 * module) &= ~0x1Fu;
+    REG32(PSC1_BASE + 0x120) = 1;
+    while (REG32(PSC1_BASE + 0x128) & 1)
+        ;
+    while (REG32(PSC1_BASE + 0x800 + 4 * module) & 0x1F)
+        ;
+}
+
 /* The power keeper (keeper.S) onto PRU0, started: the stock firmware's start-up drops the power
  * pins, relying on the power button being held as at a power-on, which it isn't when the launcher
  * starts it. The PRU, which the stock firmware doesn't use, sets them again every 11 us for about
@@ -207,7 +251,8 @@ static void start(const uint8_t *m)
                                              * only writes pixels, into whatever window was left */
     psc1_reset(PSC1_LCDC);
     psc1_reset(PSC1_USB0);
-    psc1_reset(PSC1_MCASP0);
+    audio_as_at_power_on();
+    psc1_off(PSC1_MCASP0);
     for (i = 0; i < n; i++) {
         uint32_t addr = le32(m + p + 4), len = le32(m + p + 8);
         memcpy((void *)(uintptr_t)addr, m + p + 12, len);
@@ -228,6 +273,12 @@ int main(void)
 
     app_begin();
     text(8, 12, "Stock firmware", C_CYAN, C_BLACK);
+    if (REG32(WD_WDTCR) & WD_WDEN)          /* a RAM-run since power-on started it; nothing stops it,
+                                             * and stock doesn't kick it: off 8 s in (the owner, 2026-11-29) */
+    {
+        con_print(CON_ROWS - 2, 0, "an app came from the computer:", C_RED);
+        app_halt("switch off and on, then STOCK");
+    }
     launch_home(dir, sizeof dir);
     say(0, "reading STOCK/ELZ_1.BIN", C_WHITE);
     off = load(&len, &why);
