@@ -9,7 +9,8 @@
 | GCC 15.2 and binutils 2.45, built by `toolchain/build-gcc-tic6x.sh` (not in the repository) | `third_party/tic6x/` | GPL-3.0 with the GCC runtime library exception | gnu.org |
 
 What changed in the vendored code, and why: [sdk/ext/README.md](sdk/ext/README.md). The compiler's
-one patch is `toolchain/gcc-c6x-dp2-cost.patch` (GPL-3.0, as GCC). An app built with it links only
+patches are `toolchain/gcc-c6x-dp2-cost.patch` and `toolchain/gcc-c6x-sched.patch` (GPL-3.0, as
+GCC). An app built with them links only
 GCC's runtime (under the runtime library exception) and the code above: no GPL code runs on the
 unit.
 

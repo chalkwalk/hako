@@ -18,6 +18,18 @@ ejected; unmounting is enough); setup found it by its contents. The repository i
 since 2026-11-28 evening, and the site is live at https://hako.chalkwalkmusic.com (Pages from
 `deploy.yml`, HTTPS enforced). The wiki is filled from `website/docs` by `wiki-sync.yml` on each push.
 
+## The compiler's second patch (2026-11-30, not yet in any built toolchain)
+
+`toolchain/gcc-c6x-sched.patch`, applied by `build-gcc-tic6x.sh` after the dp2 patch: the schedulers
+before register allocation get real latencies (they saw zero; `-mpre-latency`, on by default), and
+`-msms` pipelines loops with GCC's swing modulo scheduler, splitting each loop's values between the A
+and B sides. On Shuttle's modules (cycles a block, bit-identical output, the table at the patch's
+head) fm2 -34 %, fm -21 %, surf -59 % with `-msms`; acid and chorus +5 and +4 % (`-mno-pre-latency`).
+It was built and measured in a private tree (Shuttle's `work/gcc/`); the shared
+`third_party/tic6x` is still dp2 only. With the default on, a rebuilt toolchain changes the code of
+every app and module built at `-O2`, Hako's own included: rebuild, then `make test` and the unit
+tests before trusting it.
+
 ## STOCK after an app (2026-11-29, on main)
 
 The owner found STOCK hanging after Shuttle -> launcher (its "starting" line, the power button dead;

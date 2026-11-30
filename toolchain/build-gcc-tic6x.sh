@@ -1,7 +1,7 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
 # The compiler for the unit: binutils 2.45, GCC 15.2 (C, C++) and newlib for tic6x-elf, built
-# into third_party/tic6x (or $HAKO_GCC), with our one patch to GCC's C6x back end. About an hour
+# into third_party/tic6x (or $HAKO_GCC), with our two patches to GCC's C6x back end. About an hour
 # at -j4 (JOBS=8 if the machine is free); a few GB of disk while it builds.
 #
 #     toolchain/build-gcc-tic6x.sh          then `make` finds it
@@ -40,6 +40,12 @@ ls $G/gcc/config/c6x/c6x.cc >/dev/null   # the back end is still there?
 # fall-through only, when the target needs it too: a float-to-double conversion then read the
 # float's raw bits on the other path (a music clock ran 5000 ticks a second).
 grep -q "case TYPE_DP2:" $G/gcc/config/c6x/c6x.cc || patch -d $G -p1 < "$R/toolchain/gcc-c6x-dp2-cost.patch"
+# The schedulers before register allocation saw every latency as zero (no insn has a side yet,
+# and the reservations all name one); -mpre-latency, on by default, gives them the real ones.
+# -msms runs GCC's swing modulo scheduler on loops, splits each pipelined loop's values between
+# the A and B sides, and lets SPLOOP take float loops. Measured on the unit, output bit-exact:
+# fm2 -34 %, fm -21 %, surf -59 % with -msms (the patch's head has the table).
+grep -q "c6x_pre_latencies_p" $G/gcc/config/c6x/c6x.cc || patch -d $G -p1 < "$R/toolchain/gcc-c6x-sched.patch"
 (cd $G && [ -d gmp ] || ./contrib/download_prerequisites)
 ln -sfn "$T/$N/newlib" $G/newlib
 ln -sfn "$T/$N/libgloss" $G/libgloss
@@ -47,10 +53,10 @@ rm -rf build-gcc && mkdir build-gcc && cd build-gcc
 ../$G/configure --target=tic6x-elf --prefix="$P" --enable-languages=c,c++ --with-newlib \
     --disable-nls --disable-shared --disable-threads --disable-libssp --disable-libgomp \
     --disable-libquadmath --disable-libstdcxx-pch --disable-libstdcxx-verbose --disable-hosted-libstdcxx \
-    --enable-lto=no --with-gnu-as --with-gnu-ld --with-pkgversion="GCC, hako: dp2" \
+    --enable-lto=no --with-gnu-as --with-gnu-ld --with-pkgversion="GCC, hako: dp2 sched" \
     CFLAGS_FOR_TARGET="-O2 -msdata=none" CXXFLAGS_FOR_TARGET="-O2 -msdata=none" > ../gcc-configure.log 2>&1
 make -j${JOBS:-4} MAKEINFO=true > ../gcc-build.log 2>&1
 make install MAKEINFO=true > ../gcc-install.log 2>&1
-# The Makefile builds nothing with a compiler that lacks the patch: this says it is in
-echo gcc-c6x-dp2-cost > "$P/HAKO_PATCHES"
+# The Makefile builds nothing with a compiler that lacks the dp2 patch: this says which are in
+printf 'gcc-c6x-dp2-cost\ngcc-c6x-sched\n' > "$P/HAKO_PATCHES"
 "$P/bin/tic6x-elf-gcc" --version | head -1

@@ -1,0 +1,921 @@
+SPDX-License-Identifier: GPL-3.0-or-later (a change to GCC, under GCC's licence)
+
+Scheduling fixes and loop pipelining for GCC 15's C6x back end (applied after
+gcc-c6x-dp2-cost.patch).
+
+- The scheduling passes before register allocation saw every latency as zero:
+  no insn has a side yet, and every reservation in c6x-sched.md names one.
+  New side-free reservations give them the real latencies (-mpre-latency, on
+  by default; -mno-pre-latency turns it off).
+- -msms runs GCC's swing modulo scheduler on loops (the port had turned it
+  off), then splits each pipelined loop's values between the A and B register
+  files so both halves of the machine work (TARGET_IRA_CHANGE_PSEUDO_ALLOCNO_
+  CLASS).  The final scheduler now schedules every block, as c6x needs (SMS
+  marks its loops not to be scheduled again).
+- SPLOOP takes single precision float loops (MPYSP, ADDSP, SUBSP, INTSP,
+  INTSPU, SPTRUNC split as the integer multiplies were), and its loop body may
+  exceed 14 execute packets: the buffer holds II packets, II <= 14.
+- Two latent bugs: insn_info grew without clearing (an insn the scheduler never
+  saw read a stale condition and clock), and a function with an optimize
+  attribute ran the generic modulo scheduler (its options are rebuilt from the
+  -O2 defaults without c6x_option_override), whose loops then went out
+  unscheduled.
+
+Measured on the unit (Shuttle's tools/modbench, cycles a block with L1 emptied,
+against GCC with the dp2 patch only), every module's output bit-identical:
+
+    module     -mpre-latency   and -msms
+    surf           -15 %         -59 %
+    fm2            -34 %         -34 %
+    rain           -19 %         -27 %
+    resonator      -23 %         -23 %
+    weather        -18 %         -23 %
+    fm             -21 %         -21 %
+    fold, pd       -21, -18 %    -19, -18 %
+    organism       -19 %         -19 %
+    terrain        -15 %         -18 %
+    wind            -4 %         -16 %
+    acid, chorus    +5, +4 %     +5, +4 %  (build those with -mno-pre-latency)
+
+--- a/gcc/config/c6x/c6x.cc
++++ b/gcc/config/c6x/c6x.cc
+@@ -61,6 +61,7 @@
+ #include "builtins.h"
+ #include "flags.h"
+ #include "opts.h"
++#include "tree-pass.h"
+ 
+ /* This file should be included last.  */
+ #include "target-def.h"
+@@ -232,8 +233,16 @@
+   c6x_flag_schedule_insns2 = flag_schedule_insns_after_reload;
+   flag_schedule_insns_after_reload = 0;
+ 
+-  c6x_flag_modulo_sched = flag_modulo_sched;
+-  flag_modulo_sched = 0;
++  /* -fmodulo-sched selects SPLOOP, after reload.  -msms runs the generic
++     swing modulo scheduler, which works on pseudos before register
++     allocation and so can rename values across stages; the SPLOOP pass
++     then may pipeline its kernel again.  This hook may run more than once,
++     and after the first run flag_modulo_sched holds -msms's setting, so
++     take the user's -fmodulo-sched only the first time.  */
++  static bool modulo_taken;
++  if (!modulo_taken)
++    c6x_flag_modulo_sched = flag_modulo_sched, modulo_taken = true;
++  flag_modulo_sched = c6x_generic_sms;
+ 
+   init_machine_status = c6x_init_machine_status;
+ 
+@@ -3701,7 +3710,7 @@
+   unsigned uid = INSN_UID (insn);
+ 
+   if (uid >= INSN_INFO_LENGTH)
+-    insn_info.safe_grow (uid * 5 / 4 + 10, true);
++    insn_info.safe_grow_cleared (uid * 5 / 4 + 10, true);
+ 
+   INSN_INFO_ENTRY (uid).clock = cycle;
+   INSN_INFO_ENTRY (uid).new_cond = NULL;
+@@ -5274,11 +5283,31 @@
+     }
+   else if (code >= 0
+ 	   && (type == TYPE_MPY2
+-	       || type == TYPE_MPY4))
++	       || type == TYPE_MPY4
++	       || type == TYPE_FP4))
+     {
+-      /* We don't handle floating point multiplies yet.  */
+-      if (GET_MODE (dest) == SFmode)
++      /* Floating point (MPYSP, and the four-cycle ADDSP, SUBSP, INTSP,
++	 INTSPU and SPTRUNC) the same way as an integer multiply, through
++	 the *_real patterns of c6x.md: a single precision result only, and
++	 only where such a pattern exists (DPSP, also fp4, has none: it is
++	 left whole, and its loop is not pipelined).  */
++      if (GET_MODE (dest) != SImode && GET_MODE (dest) != SFmode
++	  && (type == TYPE_FP4 || GET_MODE (dest) == DFmode))
+ 	return false;
++      if (type == TYPE_FP4 || GET_MODE (dest) == SFmode)
++	{
++	  rtx probe;
++	  int icode;
++	  rtv = gen_rtvec (2, GEN_INT (REGNO (dest)), copy_rtx (src));
++	  probe = gen_rtx_UNSPEC (VOIDmode, rtv, UNSPEC_REAL_MULT);
++	  probe = duplicate_cond (probe, insn);
++	  start_sequence ();
++	  i1 = emit_insn (probe);
++	  icode = recog_memoized (i1);
++	  end_sequence ();
++	  if (icode < 0)
++	    return false;
++	}
+ 
+       rtv = gen_rtvec (2, GEN_INT (REGNO (SET_DEST (pat))),
+ 		       SET_SRC (pat));
+@@ -5732,8 +5761,13 @@
+   else
+     loop_earliest = insn_get_clock (end_packet);
+ 
+-  if (n_execute_packets > 14)
+-    goto restore_loop;
++  /* The loop buffer holds II execute packets (II <= 14); packets of one
++     iteration that fall in the same cycle modulo II share a buffer entry.
++     So the body as written may have more than 14 packets: TI's compiler
++     emits bodies of 40 and more.  Only the II bounds the buffer.  */
++  if (dump_file)
++    fprintf (dump_file, "SPLOOP II %d, %d stages, %d execute packets\n",
++	     sp_ii, stages, n_execute_packets);
+ 
+   /* Generate the spkernel instruction, and place it at the appropriate
+      spot.  */
+@@ -5906,6 +5940,17 @@
+ 
+   df_analyze ();
+ 
++  /* The swing modulo scheduler marks the loops it pipelined, and their
++     prologues and epilogues, as not to be scheduled again.  Here the final
++     scheduler is what forms execute packets and fills delay slots, so every
++     block must go through it; it keeps the kernel's order of dependences,
++     and the stages already have their own registers.  The scheduler runs
++     under -msms, and also in any function with an optimize attribute: its
++     options are rebuilt from the -O2 defaults, where -fmodulo-sched is on,
++     without c6x_option_override moving it aside.  */
++  FOR_EACH_BB_FN (bb, cfun)
++    bb->flags &= ~BB_DISABLE_SCHEDULE;
++
+   if (c6x_flag_schedule_insns2)
+     {
+       int sz = get_max_uid () * 3 / 2 + 1;
+@@ -6753,6 +6798,276 @@
+ #undef TARGET_LEGITIMATE_ADDRESS_P
+ #define TARGET_LEGITIMATE_ADDRESS_P c6x_legitimate_address_p
+ 
++/* True when the c6x_pre reservations in c6x.md apply: before register
++   allocation, where no insn has a side yet and the side-bound reservations
++   match nothing, so every latency would read as zero.  -mpre-latency (on
++   by default) gives them to the first scheduling pass and to the swing
++   modulo scheduler; -msms alone, to the latter only.  */
++bool
++c6x_pre_latencies_p (void)
++{
++  static opt_pass *pass;
++  static bool is_sms;
++  if (reload_completed || !current_pass)
++    return false;
++  if (c6x_pre_latency)
++    return true;
++  if (!c6x_generic_sms)
++    return false;
++  if (pass != current_pass)
++    pass = current_pass, is_sms = !strcmp (current_pass->name, "sms");
++  return is_sms;
++}
++
++/* Side partitioning for -msms.  The register allocator sees one class,
++   GENERAL_REGS, for nearly every value, and in a loop it tends to put all
++   of them on one side: then one multiplier and one set of L, S and D units
++   do all the work while the other half of the machine idles.  For the
++   loops the swing modulo scheduler pipelined, split the values defined in
++   the loop (and the loop invariants they read) between the A and B files,
++   so that the busier side carries as little as possible, counting each
++   read across sides as a use of that side's cross path; then narrow each
++   value's class to its side.  */
++
++struct c6x_side_node
++{
++  int regno;
++  /* Units the defining insn needs: 0 none (an invariant), 1 M, 2 L, 3 S,
++     4 D, 5 any of L, S and D.  */
++  int unit;
++};
++
++static vec<signed char> c6x_sides;
++static function *c6x_sides_fn;
++static opt_pass *c6x_sides_pass;
++
++/* The unit kind of INSN, as above.  */
++static int
++c6x_side_unit (rtx_insn *insn)
++{
++  if (recog_memoized (insn) < 0)
++    return 5;
++  switch (get_attr_units (insn))
++    {
++    case UNITS_M: return 1;
++    case UNITS_L: return 2;
++    case UNITS_S: return 3;
++    case UNITS_D: case UNITS_D_ADDR: return 4;
++    default: return 5;
++    }
++}
++
++/* The cost of a partition: the busier side's bound, in cycles a trip,
++   counted heavily, then the number of cross reads.  */
++static int
++c6x_side_cost (const vec<c6x_side_node> &nodes, const vec<int> &edges,
++	       const signed char *side)
++{
++  int count[2][6] = { { 0 } }, cross[2] = { 0, 0 }, worst = 0;
++  unsigned i;
++  for (i = 0; i < nodes.length (); i++)
++    count[side[i]][nodes[i].unit]++;
++  /* EDGES holds pairs (user node, used node).  */
++  for (i = 0; i + 1 < edges.length (); i += 2)
++    if (side[edges[i]] != side[edges[i + 1]])
++      cross[side[edges[i]]]++;
++  for (int s = 0; s < 2; s++)
++    {
++      int *c = count[s];
++      int lsd = (c[2] + c[3] + c[4] + c[5] + 2) / 3;
++      int b = MAX (c[1], MAX (MAX (c[2], c[3]), MAX (c[4], lsd)));
++      b = MAX (b, cross[s]);
++      worst = MAX (worst, b);
++    }
++  return worst * 64 + cross[0] + cross[1];
++}
++
++/* Partition the values of the single-block loop BB.  */
++static void
++c6x_partition_loop (basic_block bb)
++{
++  auto_vec<c6x_side_node> nodes;
++  auto_vec<int> edges;
++  hash_map<int_hash<int, -1, -2>, int> index;
++  rtx_insn *insn;
++
++  /* Nodes: each pseudo set in the loop, once; then each pseudo the loop
++     reads but does not set.  */
++  FOR_BB_INSNS (bb, insn)
++    {
++      rtx set;
++      if (!NONDEBUG_INSN_P (insn) || !(set = single_set (insn)))
++	continue;
++      rtx dest = SET_DEST (set);
++      if (GET_CODE (dest) == SUBREG)
++	dest = SUBREG_REG (dest);
++      if (!REG_P (dest) || HARD_REGISTER_P (dest) || index.get (REGNO (dest)))
++	continue;
++      c6x_side_node n = { (int) REGNO (dest), c6x_side_unit (insn) };
++      index.put (n.regno, nodes.length ());
++      nodes.safe_push (n);
++    }
++  if (nodes.length () < 4)
++    return;
++  FOR_BB_INSNS (bb, insn)
++    {
++      if (!NONDEBUG_INSN_P (insn))
++	continue;
++      rtx set = single_set (insn);
++      int user = -1;
++      if (set)
++	{
++	  rtx dest = SET_DEST (set);
++	  if (GET_CODE (dest) == SUBREG)
++	    dest = SUBREG_REG (dest);
++	  if (REG_P (dest) && !HARD_REGISTER_P (dest))
++	    user = *index.get (REGNO (dest));
++	}
++      df_ref use;
++      FOR_EACH_INSN_USE (use, insn)
++	{
++	  int r = DF_REF_REGNO (use);
++	  if (r < FIRST_PSEUDO_REGISTER)
++	    continue;
++	  int *p = index.get (r);
++	  int u;
++	  if (p)
++	    u = *p;
++	  else
++	    {
++	      c6x_side_node n = { r, 0 };
++	      u = nodes.length ();
++	      index.put (r, u);
++	      nodes.safe_push (n);
++	    }
++	  if (user >= 0 && user != u)
++	    {
++	      edges.safe_push (user);
++	      edges.safe_push (u);
++	    }
++	}
++    }
++
++  /* Start with the values alternating, then improve by Fiduccia-Mattheyses
++     passes: each pass flips every value once, always the flip that leaves
++     the lowest cost even when that cost is higher, and keeps the best
++     point seen.  A chain then moves across whole, though each single step
++     of it only adds cross reads.  A big loop gets plain single moves.  */
++  unsigned n = nodes.length ();
++  signed char *side = XALLOCAVEC (signed char, n);
++  signed char *best_side = XALLOCAVEC (signed char, n);
++  bool *locked = XALLOCAVEC (bool, n);
++  for (unsigned i = 0; i < n; i++)
++    side[i] = 0;
++  int best = c6x_side_cost (nodes, edges, side);
++  bool fm = n <= 160;
++  for (int pass = 0; pass < (fm ? 8 : 20); pass++)
++    {
++      int start = best;
++      memcpy (best_side, side, n);
++      if (fm)
++	{
++	  memset (locked, 0, n * sizeof (bool));
++	  for (unsigned k = 0; k < n; k++)
++	    {
++	      int pick = -1, pick_cost = INT_MAX;
++	      for (unsigned i = 0; i < n; i++)
++		if (!locked[i])
++		  {
++		    side[i] ^= 1;
++		    int c = c6x_side_cost (nodes, edges, side);
++		    side[i] ^= 1;
++		    if (c < pick_cost)
++		      pick = i, pick_cost = c;
++		  }
++	      side[pick] ^= 1;
++	      locked[pick] = true;
++	      if (pick_cost < best)
++		{
++		  best = pick_cost;
++		  memcpy (best_side, side, n);
++		}
++	    }
++	  memcpy (side, best_side, n);
++	}
++      else
++	for (unsigned i = 0; i < n; i++)
++	  {
++	    side[i] ^= 1;
++	    int c = c6x_side_cost (nodes, edges, side);
++	    if (c < best)
++	      best = c;
++	    else
++	      side[i] ^= 1;
++	  }
++      if (best >= start)
++	break;
++    }
++  if (dump_file)
++    fprintf (dump_file, "c6x sides: loop bb %d, %u values, cost %d\n",
++	     bb->index, n, best);
++  for (unsigned i = 0; i < n; i++)
++    c6x_sides[nodes[i].regno] = side[i] + 1;
++}
++
++/* True if LATCH holds no insns of its own and leads straight back to
++   HEADER: the back edge of a single-block loop often goes through one.  */
++static bool
++c6x_empty_latch_of (basic_block latch, basic_block header)
++{
++  rtx_insn *insn;
++  if (!single_succ_p (latch) || single_succ (latch) != header
++      || !single_pred_p (latch))
++    return false;
++  FOR_BB_INSNS (latch, insn)
++    if (NONDEBUG_INSN_P (insn) && !simplejump_p (insn))
++      return false;
++  return true;
++}
++
++/* Find the loops the swing modulo scheduler pipelined: single blocks that
++   branch to themselves, marked not to be scheduled again.  */
++static void
++c6x_compute_sides (void)
++{
++  basic_block bb;
++  c6x_sides.truncate (0);
++  c6x_sides.safe_grow_cleared (max_reg_num (), true);
++  FOR_EACH_BB_FN (bb, cfun)
++    {
++      edge e;
++      edge_iterator ei;
++      if (!(bb->flags & BB_DISABLE_SCHEDULE))
++	continue;
++      FOR_EACH_EDGE (e, ei, bb->succs)
++	if (e->dest == bb || c6x_empty_latch_of (e->dest, bb))
++	  {
++	    c6x_partition_loop (bb);
++	    break;
++	  }
++    }
++}
++
++/* Implement TARGET_IRA_CHANGE_PSEUDO_ALLOCNO_CLASS.  */
++static reg_class_t
++c6x_ira_change_pseudo_allocno_class (int regno, reg_class_t aclass,
++				     reg_class_t)
++{
++  if (!c6x_generic_sms || aclass != GENERAL_REGS)
++    return aclass;
++  if (c6x_sides_fn != cfun || c6x_sides_pass != current_pass)
++    {
++      c6x_sides_fn = cfun;
++      c6x_sides_pass = current_pass;
++      c6x_compute_sides ();
++    }
++  if ((unsigned) regno >= c6x_sides.length () || !c6x_sides[regno])
++    return aclass;
++  return c6x_sides[regno] == 1 ? A_REGS : B_REGS;
++}
++
++#undef TARGET_IRA_CHANGE_PSEUDO_ALLOCNO_CLASS
++#define TARGET_IRA_CHANGE_PSEUDO_ALLOCNO_CLASS c6x_ira_change_pseudo_allocno_class
+ #undef TARGET_LRA_P
+ #define TARGET_LRA_P hook_bool_void_false
+ 
+--- a/gcc/config/c6x/c6x.md
++++ b/gcc/config/c6x/c6x.md
+@@ -299,6 +299,398 @@
+ 
+ (include "c6x-sched.md")
+ 
++;; Reservations for before register allocation.  There an insn has no side
++;; (dest_regfile is "unknown"), so none of the reservations above match, and
++;; the first scheduling pass and the swing modulo scheduler (-msms) saw every
++;; latency as zero.  These give them the real latency (the cycles attribute)
++;; and the two units of each kind; c6x_pre_latencies_p says when.
++(define_automaton "c6x_pre")
++(define_cpu_unit "pd0,pd1,pl0,pl1,ps0,ps1,pm0,pm1" "c6x_pre")
++
++(define_insn_reservation "pre_1_d" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_1_l" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_1_s" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_1_m" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_1_dl" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_1_ds" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_1_dls" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_1_ls" 1
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "1") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_2_d" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_2_l" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_2_s" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_2_m" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_2_dl" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_2_ds" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_2_dls" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_2_ls" 2
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "2") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_4_d" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_4_l" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_4_s" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_4_m" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_4_dl" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_4_ds" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_4_dls" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_4_ls" 4
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "4") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_5_d" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_5_l" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_5_s" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_5_m" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_5_dl" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_5_ds" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_5_dls" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_5_ls" 5
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "5") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_6_d" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_6_l" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_6_s" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_6_m" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_6_dl" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_6_ds" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_6_dls" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_6_ls" 6
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "6") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_7_d" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_7_l" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_7_s" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_7_m" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_7_dl" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_7_ds" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_7_dls" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_7_ls" 7
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "7") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_9_d" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_9_l" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_9_s" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_9_m" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_9_dl" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_9_ds" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_9_dls" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_9_ls" 9
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "9") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_10_d" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "d,d_addr"))))
++  "pd0|pd1")
++
++(define_insn_reservation "pre_10_l" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "l"))))
++  "pl0|pl1")
++
++(define_insn_reservation "pre_10_s" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "s"))))
++  "ps0|ps1")
++
++(define_insn_reservation "pre_10_m" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "m"))))
++  "pm0|pm1")
++
++(define_insn_reservation "pre_10_dl" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "dl"))))
++  "pd0|pd1|pl0|pl1")
++
++(define_insn_reservation "pre_10_ds" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "ds"))))
++  "pd0|pd1|ps0|ps1")
++
++(define_insn_reservation "pre_10_dls" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "dls"))))
++  "pd0|pd1|pl0|pl1|ps0|ps1")
++
++(define_insn_reservation "pre_10_ls" 10
++  (and (match_test "c6x_pre_latencies_p ()")
++       (and (eq_attr "dest_regfile" "unknown")
++	    (and (eq_attr "cycles" "10") (eq_attr "units" "ls"))))
++  "pl0|pl1|ps0|ps1")
++
+ ;; Some reservations which aren't generated from c6x-sched.md.in
+ 
+ (define_insn_reservation "branch_s1any" 6
+@@ -2740,6 +3132,72 @@
+   (set_attr "units" "m")
+   (set_attr "cross" "n,n,y,y")])
+ 
++;; The single-precision operations that take four cycles, as the modulo scheduler's split of
++;; them (split_delayed_nonbranch, c6x.cc): the instruction issued, its destination a register
++;; number (a constant), and a mult_shadow where the result lands, as for the integer multiplies
++;; of c6x-mult.md.  Without them no loop with float arithmetic could be software pipelined.
++
++(define_insn "*mulsf3_real"
++  [(unspec [(match_operand:SI 0 "const_int_operand" "JA,JB,JA,JB")
++	    (mult:SF (match_operand:SF 1 "register_operand" "%a,b,?a,?b")
++		     (match_operand:SF 2 "register_operand" "a,b,b,a"))] UNSPEC_REAL_MULT)]
++  "TARGET_FP"
++  "%|%.\\tmpysp\\t%$\\t%1, %2, %k0"
++ [(set_attr "type" "mpy4")
++  (set_attr "units" "m")
++  (set_attr "cross" "n,n,y,y")])
++
++(define_insn "*addsf3_real"
++  [(unspec [(match_operand:SI 0 "const_int_operand" "JA,JB,JA,JB")
++	    (plus:SF (match_operand:SF 1 "register_operand" "%a,b,a,b")
++		     (match_operand:SF 2 "register_operand" "a,b,?b,?a"))] UNSPEC_REAL_MULT)]
++  "TARGET_FP"
++  "%|%.\\taddsp\\t%$\\t%1, %2, %k0"
++  [(set_attr "type" "fp4")
++   (set_attr "units67" "l")
++   (set_attr "units67p" "ls")
++   (set_attr "units674" "ls")
++   (set_attr "cross" "n,n,y,y")])
++
++(define_insn "*subsf3_real"
++  [(unspec [(match_operand:SI 0 "const_int_operand" "JA,JB,JA,JB,JA,JB")
++	    (minus:SF (match_operand:SF 1 "register_operand" "a,b, b, a, a, b")
++		      (match_operand:SF 2 "register_operand" "a,b,?a,?b,?b,?a"))] UNSPEC_REAL_MULT)]
++  "TARGET_FP"
++  "%|%.\\tsubsp\\t%$\\t%1, %2, %k0"
++  [(set_attr "type" "fp4")
++   (set_attr "units67" "l")
++   (set_attr "units67p" "ls")
++   (set_attr "units674" "ls")
++   (set_attr "cross" "n,n,y,y,y,y")])
++
++(define_insn "*floatsisf2_real"
++  [(unspec [(match_operand:SI 0 "const_int_operand" "JA,JB,JA,JB")
++	    (float:SF (match_operand:SI 1 "register_operand" "a,b,?b,?a"))] UNSPEC_REAL_MULT)]
++  "TARGET_FP"
++  "%|%.\\tintsp\\t%$\\t%1,%k0"
++  [(set_attr "type" "fp4")
++   (set_attr "units" "l")
++   (set_attr "cross" "n,n,y,y")])
++
++(define_insn "*floatunssisf2_real"
++  [(unspec [(match_operand:SI 0 "const_int_operand" "JA,JB,JA,JB")
++	    (unsigned_float:SF (match_operand:SI 1 "register_operand" "a,b,?b,?a"))] UNSPEC_REAL_MULT)]
++  "TARGET_FP"
++  "%|%.\\tintspu\\t%$\\t%1,%k0"
++  [(set_attr "type" "fp4")
++   (set_attr "units" "l")
++   (set_attr "cross" "n,n,y,y")])
++
++(define_insn "*fix_truncsfsi2_real"
++  [(unspec [(match_operand:SI 0 "const_int_operand" "JA,JB,JA,JB")
++	    (fix:SI (match_operand:SF 1 "register_operand" "a,b,?b,?a"))] UNSPEC_REAL_MULT)]
++  "TARGET_FP"
++  "%|%.\\tsptrunc\\t%$\\t%1,%k0"
++  [(set_attr "type" "fp4")
++   (set_attr "units" "l")
++   (set_attr "cross" "n,n,y,y")])
++
+ (define_insn "muldf3"
+   [(set (match_operand:DF 0 "register_operand" "=a,b")
+ 	(mult:DF (match_operand:DF 1 "register_operand" "%a,b")
+--- a/gcc/config/c6x/c6x.opt
++++ b/gcc/config/c6x/c6x.opt
+@@ -65,3 +65,11 @@
+ march=
+ Target RejectNegative Joined Enum(c6x_isa) Var(c6x_arch_option)
+ Specify the name of the target architecture.
++
++msms
++Target Var(c6x_generic_sms) Init(0)
++Run GCC's swing modulo scheduler on loops before register allocation (-fmodulo-sched still selects SPLOOP after it).
++
++mpre-latency
++Target Var(c6x_pre_latency) Init(1)
++Give the scheduling passes before register allocation the real latencies.
+--- a/gcc/config/c6x/c6x-protos.h
++++ b/gcc/config/c6x/c6x-protos.h
+@@ -24,6 +24,7 @@
+ /* Functions defined in c6x.cc.  */
+ 
+ #ifdef RTX_CODE
++extern bool c6x_pre_latencies_p (void);
+ extern void c6x_init_cumulative_args (CUMULATIVE_ARGS *, const_tree, rtx, int);
+ extern bool c6x_block_reg_pad_upward (machine_mode, const_tree, bool);
+ 
