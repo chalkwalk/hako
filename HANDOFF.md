@@ -18,6 +18,18 @@ ejected; unmounting is enough); setup found it by its contents. The repository i
 since 2026-11-28 evening, and the site is live at https://hako.chalkwalkmusic.com (Pages from
 `deploy.yml`, HTTPS enforced). The wiki is filled from `website/docs` by `wiki-sync.yml` on each push.
 
+## STOCK after an app (2026-11-29, on main)
+
+The owner found STOCK hanging after Shuttle -> launcher (its "starting" line, the power button dead;
+a battery pulled), and switching off 8 s in after a RAM-run. Two causes, both fixed in stock/main.c
+and passed at the unit by the owner (Shuttle, the launcher, STOCK: stock starts):
+- An app with sound leaves the codec's side running (sdk/audio_hw.h: I2C0 out of reset, McASP0 and
+  I2C0 on their pins, GP8[15] an output, EDMA events pending). Found by a register snapshot over the
+  lab from a power-on and after Shuttle; those go back as at power-on before the jump, McASP0 off.
+- A RAM-run leaves the watchdog on until a reset, and stock never kicks it: STOCK now refuses
+  ("an app came from the computer: switch off and on, then STOCK").
+STOCK.APP of f8b7827 is installed on the developer's unit.
+
 ## Next
 
 See ROADMAP.md, "Before the first release". The first step needs the owner at the unit: someone
