@@ -1,0 +1,440 @@
+SPDX-License-Identifier: GPL-3.0-or-later (a change to GCC, under GCC's licence)
+
+Two changes to GCC 15's swing modulo scheduler (target-independent; applied
+after gcc-c6x-sched.patch, which turns SMS on for C6x with -msms).
+
+- Latch copies.  Out of SSA leaves the copies that rotate a loop's values (a
+  biquad's y2 = y1, y1 = y) in the latch when they cannot be coalesced, and a
+  loop whose latch holds insns is not one block, so SMS skipped it ("not
+  loop_single_full_bb_p").  When the latch holds only pseudo-to-pseudo copies
+  they now go to the end of the header, before the loop's branch; on the exit
+  edge each copied register still live there gets its old value back from the
+  register the copies left it in, or from one it was kept in a step earlier.
+  --param sms-latch-copies (1, the default; 0 turns it off).
+- Memory distance.  SMS assumed a store in one iteration could feed any load
+  of the next (x[i] = f(x[i]) held x[i+1]'s load back as if it were the same
+  place).  For two accesses off one register the loop changes only by
+  constant steps, the offsets now say at which iteration they can meet, if
+  ever; the same-iteration edges -fmodulo-sched-allow-regmoves adds between
+  memory accesses use the same reasoning.  --param sms-mem-distance (0, the
+  default: on most loops the lower bound it gives leads SMS to worse
+  schedules; 1 turns it on).
+
+Measured on the unit (Shuttle's tools/modbench, cycles a block with L1 emptied,
+against gcc-c6x-sched.patch alone, -msms -fmodulo-sched-allow-regmoves), every
+module's output bit-identical:
+
+    module     latch copies   and sms-mem-distance=1
+    fire           -17 %          -21 %
+    organism       -14 %           -9 %
+    fm              -4 %           -4 %
+    rain            -2 %           -1 %
+    weather         -2 %           -1 %
+    fm2             -2 %           -2 %
+    modal            0             +4 %
+    wind             0             +2 %
+
+--- a/gcc/modulo-sched.cc
++++ b/gcc/modulo-sched.cc
+@@ -1342,6 +1342,141 @@
+    version may be entered.  Just a guess.  */
+ #define PROB_SMS_ENOUGH_ITERATIONS 80
+ 
++/* Out of SSA leaves the copies that rotate a loop's values (a filter's
++   y2 = y1, y1 = y) in the latch when they could not be coalesced, and a
++   loop whose latch holds insns is not a single block, so SMS skips it.
++   When the latch holds only pseudo-to-pseudo copies, move them to the end
++   of the header, before the loop's branch: the next iteration sees the same
++   values, the first one is entered from the preheader as before.  The exit
++   now runs them too, so on the exit edge each copied register still live
++   there gets its old value back from the register the copies left it in
++   (a rotation leaves most in one); a value no register holds is copied
++   aside first, each iteration, to give back on the exit.  */
++
++static bool
++sms_sink_latch_copies (class loop *loop, bool check_only)
++{
++  basic_block header = loop->header, latch = loop->latch;
++  rtx_insn *insn, *jump;
++  auto_vec<rtx_insn *, 16> copies;
++  auto_vec<rtx, 16> dests, holders, saves;
++  edge exit;
++  unsigned i, j;
++
++  if (loop->num_nodes != 2 || latch == header
++      || !single_pred_p (latch) || single_pred (latch) != header
++      || !single_succ_p (latch) || single_succ (latch) != header)
++    {
++      if (dump_file && loop->num_nodes == 2)
++	fprintf (dump_file, "SMS latch: loop %d: not header and latch\n", loop->num);
++      return false;
++    }
++  exit = single_exit (loop);
++  jump = BB_END (header);
++  if (!exit || exit->src != header || exit->dest == EXIT_BLOCK_PTR_FOR_FN (cfun)
++      || EDGE_COUNT (header->succs) != 2 || !JUMP_P (jump) || !any_condjump_p (jump))
++    {
++      if (dump_file)
++	fprintf (dump_file, "SMS latch: loop %d: no single exit from the header's branch\n", loop->num);
++      return false;
++    }
++
++  FOR_BB_INSNS (latch, insn)
++    {
++      rtx set;
++      if (!INSN_P (insn))
++	continue;
++      if (JUMP_P (insn) && simplejump_p (insn))
++	continue;
++      set = single_set (insn);
++      if (DEBUG_INSN_P (insn) || !set || GET_CODE (PATTERN (insn)) != SET
++	  || !REG_P (SET_DEST (set)) || !REG_P (SET_SRC (set))
++	  || HARD_REGISTER_P (SET_DEST (set)) || HARD_REGISTER_P (SET_SRC (set))
++	  || GET_MODE (SET_DEST (set)) != GET_MODE (SET_SRC (set))
++	  || reg_mentioned_p (SET_DEST (set), PATTERN (jump))
++	  || reg_set_p (SET_SRC (set), jump))
++	{
++	  if (dump_file)
++	    {
++	      fprintf (dump_file, "SMS latch: loop %d: not a plain copy:\n", loop->num);
++	      print_rtl_single (dump_file, insn);
++	    }
++	  return false;
++	}
++      copies.safe_push (insn);
++    }
++  if (copies.is_empty ())
++    return false;
++  if (check_only)
++    return true;
++
++  /* Run the copies on names: after them, which register holds each one's
++     old value.  HOLD[i] is the register whose old value dest i now has.  */
++  auto_vec<rtx, 16> hold;
++  for (i = 0; i < copies.length (); i++)
++    {
++      rtx set = single_set (copies[i]), src = SET_SRC (set), d = SET_DEST (set);
++      rtx from = src;
++      for (j = 0; j < dests.length (); j++)	/* src copied to already: its value now */
++	if (REGNO (dests[j]) == REGNO (src))
++	  from = hold[j];
++      for (j = 0; j < dests.length (); j++)
++	if (REGNO (dests[j]) == REGNO (d))
++	  break;
++      if (j == dests.length ())
++	dests.safe_push (d), hold.safe_push (from);
++      else
++	hold[j] = from;
++    }
++
++  /* Each dest live on the exit edge: some register must hold its old value.  */
++  bitmap live = df_get_live_in (exit->dest);
++  for (i = 0; i < dests.length (); i++)
++    {
++      rtx h = NULL_RTX;
++      if (!bitmap_bit_p (live, REGNO (dests[i])))
++	continue;
++      for (j = 0; j < dests.length () && !h; j++)
++	if (REGNO (hold[j]) == REGNO (dests[i]))
++	  h = dests[j];
++      if (!h)				/* lost: kept in a new register */
++	{
++	  h = gen_reg_rtx (GET_MODE (dests[i]));
++	  saves.safe_push (h), saves.safe_push (dests[i]);
++	}
++      holders.safe_push (dests[i]), holders.safe_push (h);
++    }
++
++  if (dump_file)
++    fprintf (dump_file, "SMS latch copies moved into the header: %u, %u restored on exit"
++	     " (%u kept a step)\n", copies.length (), holders.length () / 2, saves.length () / 2);
++
++  for (i = 0; i < saves.length (); i += 2)
++    emit_insn_before (gen_move_insn (saves[i], saves[i + 1]), jump);
++  for (i = 0; i < copies.length (); i++)
++    {
++      emit_insn_before (copy_rtx (PATTERN (copies[i])), jump);
++      delete_insn (copies[i]);
++    }
++  if (!holders.is_empty ())
++    {
++      auto_vec<rtx, 16> tmp;
++      start_sequence ();
++      for (i = 0; i < holders.length (); i += 2)
++	{
++	  rtx t = gen_reg_rtx (GET_MODE (holders[i]));
++	  emit_move_insn (t, holders[i + 1]);
++	  tmp.safe_push (t);
++	}
++      for (i = 0; i < holders.length (); i += 2)
++	emit_move_insn (holders[i], tmp[i / 2]);
++      rtx_insn *seq = get_insns ();
++      end_sequence ();
++      split_edge_and_insert (exit, seq);
++    }
++  return true;
++}
++
+ /* Main entry point, perform SMS scheduling on the loops of the function
+    that consist of single basic blocks.  */
+ static void
+@@ -1366,6 +1501,22 @@
+       return;  /* There are no loops to schedule.  */
+     }
+ 
++  /* Latches of copies only: emptied, so their loops are single blocks.  */
++  {
++    auto_vec<class loop *, 8> cand;
++    for (auto loop : loops_list (cfun, 0))
++      if (param_sms_latch_copies && sms_sink_latch_copies (loop, true))
++	cand.safe_push (loop);
++    if (!cand.is_empty ())
++      {
++	df_analyze ();			/* the exits' liveness: only when needed */
++	for (auto loop : cand)
++	  sms_sink_latch_copies (loop, false);
++	if (dump_file)
++	  fprintf (dump_file, "\n");
++      }
++  }
++
+   /* Initialize issue_rate.  */
+   if (targetm.sched.issue_rate)
+     {
+--- a/gcc/ddg.cc
++++ b/gcc/ddg.cc
+@@ -383,6 +383,167 @@
+   return false;
+ }
+ 
++/* A memory access in the loop's block addressed off one register: the
++   register, the byte offset of the access from the register's value on
++   entry to the iteration, and its size.  */
++struct iv_mem { rtx reg; HOST_WIDE_INT off, size; };
++
++/* The single MEM of INSN, or NULL.  */
++static rtx
++single_mem_of (rtx_insn *insn)
++{
++  rtx found = NULL_RTX;
++  subrtx_iterator::array_type array;
++  FOR_EACH_SUBRTX (iter, array, PATTERN (insn), NONCONST)
++    if (MEM_P (*iter))
++      {
++	if (found)
++	  return NULL_RTX;
++	found = CONST_CAST_RTX (*iter);
++      }
++  return found;
++}
++
++/* The register an address is based on, the access's offset from it before
++   the insn (*OFF) and how much the insn moves the register (*INC); false if
++   the address is not of these forms.  */
++static bool
++iv_addr (rtx addr, HOST_WIDE_INT size, rtx *reg, HOST_WIDE_INT *off,
++	 HOST_WIDE_INT *inc)
++{
++  *off = 0, *inc = 0;
++  switch (GET_CODE (addr))
++    {
++    case REG:
++      *reg = addr;
++      return true;
++    case PLUS:
++      if (!REG_P (XEXP (addr, 0)) || !CONST_INT_P (XEXP (addr, 1)))
++	return false;
++      *reg = XEXP (addr, 0), *off = INTVAL (XEXP (addr, 1));
++      return true;
++    case PRE_INC: case PRE_DEC: case POST_INC: case POST_DEC:
++      if (!REG_P (XEXP (addr, 0)))
++	return false;
++      *reg = XEXP (addr, 0);
++      *inc = GET_CODE (addr) == PRE_INC || GET_CODE (addr) == POST_INC ? size : -size;
++      if (GET_CODE (addr) == PRE_INC || GET_CODE (addr) == PRE_DEC)
++	*off = *inc;
++      return true;
++    case PRE_MODIFY: case POST_MODIFY:
++      {
++	rtx m = XEXP (addr, 1);
++	if (!REG_P (XEXP (addr, 0)) || GET_CODE (m) != PLUS
++	    || !rtx_equal_p (XEXP (m, 0), XEXP (addr, 0)) || !CONST_INT_P (XEXP (m, 1)))
++	  return false;
++	*reg = XEXP (addr, 0), *inc = INTVAL (XEXP (m, 1));
++	if (GET_CODE (addr) == PRE_MODIFY)
++	  *off = *inc;
++	return true;
++      }
++    default:
++      return false;
++    }
++}
++
++/* INSN's access as an iv_mem, and *STEP how much its register moves in an
++   iteration of G's block: false unless that register changes only by
++   constant steps (auto-increments, or adding a constant to itself).  */
++static bool
++iv_mem_of (ddg_ptr g, rtx_insn *insn, struct iv_mem *m, HOST_WIDE_INT *step)
++{
++  rtx mem = single_mem_of (insn), reg, r2;
++  HOST_WIDE_INT off, inc, delta = 0;
++  rtx_insn *head, *tail, *i;
++  bool seen = false;
++
++  if (!mem || MEM_VOLATILE_P (mem) || GET_MODE (mem) == BLKmode
++      || !GET_MODE_SIZE (GET_MODE (mem)).is_constant ()
++      || known_eq (GET_MODE_SIZE (GET_MODE (mem)), 0))
++    return false;
++  m->size = GET_MODE_SIZE (GET_MODE (mem)).to_constant ();
++  if (!iv_addr (XEXP (mem, 0), m->size, &reg, &off, &inc))
++    return false;
++  m->reg = reg;
++  get_ebb_head_tail (g->bb, g->bb, &head, &tail);
++  for (i = head; i != NEXT_INSN (tail); i = NEXT_INSN (i))
++    {
++      rtx im, set;
++      HOST_WIDE_INT o2, inc2;
++      if (!NONDEBUG_INSN_P (i))
++	continue;
++      if (i == insn)
++	m->off = delta + off, seen = true;
++      im = single_mem_of (i);
++      if (im && GET_MODE (im) != BLKmode && GET_MODE_SIZE (GET_MODE (im)).is_constant ()
++	  && iv_addr (XEXP (im, 0), GET_MODE_SIZE (GET_MODE (im)).to_constant (), &r2, &o2, &inc2)
++	  && REGNO (r2) == REGNO (reg) && inc2)
++	{
++	  delta += inc2;
++	  continue;			/* the auto-increment is its only change */
++	}
++      set = single_set (i);
++      if (set && REG_P (SET_DEST (set)) && REGNO (SET_DEST (set)) == REGNO (reg))
++	{
++	  rtx src = SET_SRC (set);
++	  if (GET_CODE (src) == PLUS && REG_P (XEXP (src, 0))
++	      && REGNO (XEXP (src, 0)) == REGNO (reg) && CONST_INT_P (XEXP (src, 1))
++	      && !find_reg_note (i, REG_INC, NULL_RTX))
++	    {
++	      delta += INTVAL (XEXP (src, 1));
++	      continue;
++	    }
++	  return false;
++	}
++      if (reg_set_p (reg, i))
++	return false;
++    }
++  *step = delta;
++  return seen && delta != 0;
++}
++
++/* Whether the access of TO, ITERATIONS later, can overlap that of FROM:
++   -1 unknown (not two accesses off one register stepped by constants),
++   0 never, else the fewest iterations later at which it can.  */
++static HOST_WIDE_INT
++iv_mem_distance (ddg_ptr g, rtx_insn *from, rtx_insn *to)
++{
++  struct iv_mem a, b;
++  HOST_WIDE_INT sa, sb, lo, hi, k;
++  if (!param_sms_mem_distance)
++    return -1;
++  if (!iv_mem_of (g, from, &a, &sa) || !iv_mem_of (g, to, &b, &sb)
++      || REGNO (a.reg) != REGNO (b.reg) || sa != sb)
++    return -1;
++  /* FROM at a.off + i*S, TO at b.off + (i+k)*S: they overlap when
++     a.off - b.off - b.size < k*S < a.off - b.off + a.size.  */
++  lo = a.off - b.off - b.size, hi = a.off - b.off + a.size;
++  if (sa < 0)
++    {
++      HOST_WIDE_INT t = lo;
++      lo = -hi, hi = -t, sa = -sa;
++    }
++  k = lo >= 0 ? lo / sa + 1 : 1;
++  if (k < 1)
++    k = 1;
++  return k * sa < hi ? k : 0;
++}
++
++/* Whether the accesses of A and B in one iteration can overlap: -1 unknown,
++   0 never (one register, offsets apart), 1 they do.  */
++static int
++iv_mem_overlap_now (ddg_ptr g, rtx_insn *a, rtx_insn *b)
++{
++  struct iv_mem x, y;
++  HOST_WIDE_INT sx, sy;
++  if (!param_sms_mem_distance)
++    return -1;
++  if (!iv_mem_of (g, a, &x, &sx) || !iv_mem_of (g, b, &y, &sy)
++      || REGNO (x.reg) != REGNO (y.reg))
++    return -1;
++  return x.off < y.off + y.size && y.off < x.off + x.size;
++}
++
+ /* Given two nodes, analyze their RTL insns and add intra-loop mem deps
+    to ddg G.  */
+ static void
+@@ -390,7 +551,9 @@
+ {
+ 
+   if ((from->cuid == to->cuid)
+-      || !insns_may_alias_p (from->insn, to->insn))
++      || !insns_may_alias_p (from->insn, to->insn)
++      /* x[i] and x[i+1], off one register: apart in the same iteration.  */
++      || iv_mem_overlap_now (g, from->insn, to->insn) == 0)
+     /* Do not create edge if memory references have disjoint alias sets
+        or 'to' and 'from' are the same instruction.  */
+     return;
+@@ -415,12 +578,23 @@
+     /* Do not create edge if memory references have disjoint alias sets.  */
+     return;
+ 
++  /* Two accesses off one register stepped by constants (x[i] read, x[i]
++     written): the distance at which they can meet, or that they never do.
++     Without it, a store of x[i] waits for nothing but holds back the next
++     iteration's load of x[i+1] as if it were the same place.  */
++  HOST_WIDE_INT d_ft = iv_mem_distance (g, from->insn, to->insn);
++  HOST_WIDE_INT d_tf = iv_mem_distance (g, to->insn, from->insn);
++  int dist_ft = d_ft < 0 ? 1 : d_ft > INT_MAX ? INT_MAX : (int) d_ft;
++  int dist_tf = d_tf < 0 ? 1 : d_tf > INT_MAX ? INT_MAX : (int) d_tf;
++
+   if (mem_write_insn_p (from->insn))
+     {
++      if (!dist_ft)
++	return;
+       if (mem_read_insn_p (to->insn))
+-	create_ddg_dep_no_link (g, from, to, TRUE_DEP, MEM_DEP, 1);
++	create_ddg_dep_no_link (g, from, to, TRUE_DEP, MEM_DEP, dist_ft);
+       else if (from->cuid != to->cuid)
+-	create_ddg_dep_no_link (g, from, to, OUTPUT_DEP, MEM_DEP, 1);
++	create_ddg_dep_no_link (g, from, to, OUTPUT_DEP, MEM_DEP, dist_ft);
+     }
+   else
+     {
+@@ -428,8 +602,10 @@
+ 	return;
+       else if (from->cuid != to->cuid)
+ 	{
+-	  create_ddg_dep_no_link (g, from, to, ANTI_DEP, MEM_DEP, 1);
+-	  create_ddg_dep_no_link (g, to, from, TRUE_DEP, MEM_DEP, 1);
++	  if (dist_ft)
++	    create_ddg_dep_no_link (g, from, to, ANTI_DEP, MEM_DEP, dist_ft);
++	  if (dist_tf)
++	    create_ddg_dep_no_link (g, to, from, TRUE_DEP, MEM_DEP, dist_tf);
+ 	}
+     }
+ }
+--- a/gcc/params.opt
++++ b/gcc/params.opt
+@@ -1039,6 +1039,14 @@
+ Common Joined UInteger Var(param_sms_loop_average_count_threshold) Param Optimization
+ A threshold on the average loop count considered by the swing modulo scheduler.
+ 
++-param=sms-latch-copies=
++Common Joined UInteger Var(param_sms_latch_copies) Init(1) IntegerRange(0, 1) Param Optimization
++Whether the swing modulo scheduler moves a loop latch's register copies into the loop body, so the loop is one block.
++
++-param=sms-mem-distance=
++Common Joined UInteger Var(param_sms_mem_distance) Init(0) IntegerRange(0, 1) Param Optimization
++Whether the swing modulo scheduler works out, for accesses off one stepped register, which iterations can touch the same memory.
++
+ -param=sms-max-ii-factor=
+ Common Joined UInteger Var(param_sms_max_ii_factor) Init(2) IntegerRange(1, 16) Param Optimization
+ A factor for tuning the upper bound that swing modulo scheduler uses for scheduling a loop.
